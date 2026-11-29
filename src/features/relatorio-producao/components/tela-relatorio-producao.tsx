@@ -222,9 +222,9 @@ function ConteudoRelatorioProducao() {
         <CircleAlert aria-hidden />
         <AlertTitle>Escopo parcial com dados reais</AlertTitle>
         <AlertDescription>
-          As quantidades abaixo são registradas no encerramento de OPs
-          concluídas. Atualmente, o sistema preenche esse registro com a
-          quantidade planejada, sem medição de produção por etapa.
+          As quantidades abaixo correspondem à produção registrada nos itens de
+          OPs concluídas no período. O relatório não inclui a produção de ordens
+          ainda em andamento.
         </AlertDescription>
       </Alert>
 
@@ -312,8 +312,8 @@ function ConteudoRelatorioProducao() {
               Produção por etapa
             </CardTitle>
             <CardDescription>
-              Indisponível: as etapas registram datas e situação, mas não uma
-              quantidade produzida própria.
+              Este relatório ainda não apresenta o detalhamento da produção por
+              etapa.
             </CardDescription>
           </CardHeader>
         </Card>
@@ -323,8 +323,8 @@ function ConteudoRelatorioProducao() {
               Limitações dos indicadores
             </CardTitle>
             <CardDescription>
-              Não há perdas persistidas nem regra oficial para classificar
-              cumprimento ou atraso de prazo.
+              Os indicadores de perdas e cumprimento de prazo ainda não são
+              calculados neste relatório.
             </CardDescription>
           </CardHeader>
         </Card>

@@ -1,4 +1,5 @@
 import "server-only"
+import { HttpError } from "@/lib/api/errors"
 import { autorizar } from "@/modules/producao/producao.authorization"
 import { ProducaoError } from "@/modules/producao/producao.repository"
 import { consultarRelatorioProducao } from "./relatorio-producao.repository"
@@ -28,7 +29,7 @@ export async function relatorioProducaoHandler(request: Request) {
       { headers },
     )
   } catch (error) {
-    if (error instanceof ProducaoError)
+    if (error instanceof HttpError || error instanceof ProducaoError)
       return Response.json(
         { error: error.message },
         { status: error.status, headers },
