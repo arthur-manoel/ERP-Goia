@@ -85,6 +85,10 @@ A tela `/cadastros/categorias` do PR #102 está integrada à API `/api/categoria
 
 A empresa selecionada acompanha cada requisição no header `X-Empresa-Id`. A troca de empresa reinicia a tela e cancela consultas pendentes. Permissões, unicidade e regras de vínculos continuam validadas pela API existente. Nenhum schema ou migration foi alterado nesta integração.
 
+### Interface de cargos
+
+A tela `/admin/cargos` lista, cadastra, edita, inativa e reativa cargos da empresa selecionada pela [API de Cargos](modules/cargos/README.md). A busca, o filtro por situação, a ordenação e a paginação são executados no servidor. Alterações usam o `ETag` da consulta do cargo para detectar conflitos.
+
 ### Interface de insumos
 
 A tela `/estoque/insumos` reúne as posições físicas reais de produtos marcados para compra e não para venda, com busca e filtros por situação. A tela `/estoque` consolida insumos e produtos acabados. Ambas mostram depósito/localização, saldo físico, mínimo local, déficit e estados distintos para zerado, abaixo, exatamente no mínimo, regular e sem configuração.
@@ -580,6 +584,8 @@ banco compartilhado/produção cabe ao responsável após conferência/aprovaç�
 Enviar ou incorporar a PR não executa DDL automaticamente.
 
 ## Histórico
+
+- 29/11/2026: cadastro de cargos por empresa em `/admin/cargos`, integrado à API do [PR #156](https://github.com/arthur-manoel/ERP-Goia/pull/156).
 
 - 23/11/2026: tela de Empresas integrada à API do PR #155, com gestão global autenticada, edição parcial e revalidação da sessão. Validação com banco local e revisão de segurança em [docs/revisao-empresas.md](docs/revisao-empresas.md).
 

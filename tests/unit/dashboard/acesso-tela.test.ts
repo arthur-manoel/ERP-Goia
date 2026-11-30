@@ -27,6 +27,7 @@ beforeEach(() =>
     chaveEmpresa: 0,
     conferirEmpresa: vi.fn(),
     requisitar: vi.fn(),
+    requisitarEmpresas: vi.fn(),
     selecionarEmpresa: vi.fn(),
     entrar: vi.fn(),
     sair: vi.fn(),
