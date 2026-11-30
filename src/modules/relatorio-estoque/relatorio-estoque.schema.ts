@@ -10,6 +10,7 @@ const inteiro = (maximo = 2147483647) =>
 export const filtrosRelatorioSchema = z.strictObject({
   id_local_estoque: inteiro().optional(),
   id_produto: inteiro().optional(),
+  id_setor: inteiro().optional(),
   busca: z
     .string()
     .trim()

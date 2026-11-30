@@ -2,6 +2,7 @@ import { expect, it } from "vitest"
 import {
   criarVendaSchema,
   editarVendaSchema,
+  listarVendasSchema,
 } from "../../../src/modules/vendas/vendas.schema"
 
 const base = {
@@ -67,4 +68,21 @@ it("aceita somente estados reais do ciclo de venda", () => {
   expect(editarVendaSchema.safeParse({ status: "CONCLUIDA" }).success).toBe(
     false,
   )
+})
+
+it("aceita o período da listagem e rejeita datas impossíveis ou invertidas", () => {
+  expect(
+    listarVendasSchema.parse({ de: "2026-11-01", ate: "2026-11-30" }),
+  ).toEqual({ de: "2026-11-01", ate: "2026-11-30" })
+  expect(listarVendasSchema.parse({ de: "2026-11-15" })).toEqual({
+    de: "2026-11-15",
+  })
+  expect(listarVendasSchema.safeParse({ de: "2026-02-30" }).success).toBe(false)
+  expect(listarVendasSchema.safeParse({ ate: "30/11/2026" }).success).toBe(
+    false,
+  )
+  expect(
+    listarVendasSchema.safeParse({ de: "2026-12-01", ate: "2026-11-30" })
+      .success,
+  ).toBe(false)
 })

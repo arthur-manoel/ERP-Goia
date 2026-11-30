@@ -41,6 +41,9 @@ export async function consultarRelatorio(
     condicoes.push(Prisma.sql`e.id_local_estoque = ${filtros.id_local_estoque}`)
   if (filtros.id_produto !== undefined)
     condicoes.push(Prisma.sql`e.id_produto = ${filtros.id_produto}`)
+  // O JOIN com setores já exige a mesma empresa; setor alheio gera resultado vazio.
+  if (filtros.id_setor !== undefined)
+    condicoes.push(Prisma.sql`e.id_setor = ${filtros.id_setor}`)
   if (!filtros.incluir_zerados) condicoes.push(Prisma.sql`e.quantidade <> 0`)
   if (filtros.busca)
     condicoes.push(Prisma.sql`(LOCATE(${filtros.busca}, p.nome) > 0

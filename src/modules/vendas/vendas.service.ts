@@ -266,6 +266,19 @@ export async function listarVendas(ctx: ContextoVenda, filtros: ListarVenda) {
     where: {
       id_empresa: ctx.idEmpresa,
       ...(filtros.status ? { status: filtros.status } : {}),
+      ...(filtros.de || filtros.ate
+        ? {
+            data_venda: {
+              // Dias no horário de Brasília (UTC-3, sem horário de verão).
+              ...(filtros.de
+                ? { gte: new Date(`${filtros.de}T00:00:00-03:00`) }
+                : {}),
+              ...(filtros.ate
+                ? { lte: new Date(`${filtros.ate}T23:59:59.999-03:00`) }
+                : {}),
+            },
+          }
+        : {}),
       ...(filtros.busca
         ? {
             OR: [

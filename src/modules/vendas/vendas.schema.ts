@@ -70,10 +70,28 @@ export const idVendaSchema = z
   .transform(Number)
   .pipe(id)
 
-export const listarVendasSchema = z.strictObject({
-  busca: z.string().trim().max(100).optional(),
-  status: z.enum(venda_status).optional(),
-})
+const diaCalendario = z
+  .string()
+  .regex(/^\d{4}-\d{2}-\d{2}$/)
+  .refine((valor) => {
+    const data = new Date(`${valor}T00:00:00Z`)
+    return !Number.isNaN(data.getTime()) && data.toISOString().startsWith(valor)
+  }, "Data inválida.")
+
+export const listarVendasSchema = z
+  .strictObject({
+    busca: z.string().trim().max(100).optional(),
+    status: z.enum(venda_status).optional(),
+    de: diaCalendario.optional(),
+    ate: diaCalendario.optional(),
+  })
+  .refine(
+    (filtros) => !filtros.de || !filtros.ate || filtros.de <= filtros.ate,
+    {
+      message: "O início do período não pode ser posterior ao fim.",
+      path: ["de"],
+    },
+  )
 
 export type CriarVenda = z.infer<typeof criarVendaSchema>
 export type EditarVenda = z.infer<typeof editarVendaSchema>

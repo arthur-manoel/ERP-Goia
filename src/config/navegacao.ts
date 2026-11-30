@@ -1,6 +1,7 @@
 import {
   ArrowLeftRight,
   BadgeDollarSign,
+  BarChart3,
   Bookmark,
   BriefcaseBusiness,
   Building,
@@ -182,6 +183,10 @@ export const navegacao: GrupoNavegacao[] = [
         icone: TrendingUp,
       },
     ],
+  },
+  {
+    titulo: "Relatórios",
+    itens: [{ titulo: "Relatórios", href: "/relatorios", icone: BarChart3 }],
   },
   {
     titulo: "Administração",
