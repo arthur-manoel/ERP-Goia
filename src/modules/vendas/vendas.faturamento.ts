@@ -27,6 +27,7 @@ export async function consultarFaturamento(ctx: ContextoVenda, id: number) {
           total_parcelas: true,
           data_vencimento: true,
           valor_final: true,
+          pedido_credito_receber: { select: { valor: true } },
           situacao: true,
           pagamentos_receber: {
             where: { status: "CONFIRMADO" },

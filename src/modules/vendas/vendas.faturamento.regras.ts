@@ -12,6 +12,7 @@ export type TituloReceber = {
   total_parcelas: number
   data_vencimento: Date
   valor_final: Numerico
+  pedido_credito_receber: { valor: Numerico }[]
   situacao: "ABERTO" | "PARCIAL" | "PAGO" | "ATRASADO" | "CANCELADO"
   pagamentos_receber: { valor: Numerico }[]
 }
@@ -87,7 +88,15 @@ export function montarParcelas(
           titulo.numero_parcela,
           titulo.total_parcelas,
           titulo.data_vencimento,
-          centavos(titulo.valor_final),
+          // Cancelamentos preservam o valor original; o crédito reduz o exigível.
+          Math.max(
+            centavos(titulo.valor_final) -
+              titulo.pedido_credito_receber.reduce(
+                (soma, credito) => soma + centavos(credito.valor),
+                0,
+              ),
+            0,
+          ),
           titulo.pagamentos_receber.reduce(
             (soma, pagamento) => soma + centavos(pagamento.valor),
             0,

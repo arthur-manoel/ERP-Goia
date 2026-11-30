@@ -16,11 +16,36 @@ const titulo = (
   total_parcelas: 3,
   data_vencimento: new Date(`2026-11-${10 + numero}T00:00:00.000Z`),
   valor_final: valor,
+  pedido_credito_receber: [],
   situacao,
   pagamentos_receber: pagos.map((p) => ({ valor: p })),
 })
 
 describe("montarParcelas", () => {
+  it.each([
+    ["100.00", ["60.00"], ["40.00"], "PAGO", "60.00", "0.00"],
+    ["100.00", ["20.00"], ["10.00", "30.00"], "PARCIAL", "60.00", "40.00"],
+    ["100.01", ["80.00"], ["33.33"], "PAGO", "66.68", "0.00"],
+    ["100.00", [], ["100.00"], "CANCELADO", "0.00", "0.00"],
+  ] as const)(
+    "desconta créditos do título %s com pagamentos %j e créditos %j",
+    (valor, pagamentos, creditos, situacao, exigivel, saldo) => {
+      const parcelas = montarParcelas(
+        [
+          {
+            ...titulo(1, valor, [...pagamentos], situacao),
+            pedido_credito_receber: creditos.map((credito) => ({
+              valor: credito,
+            })),
+          },
+        ],
+        [],
+      )
+      expect(parcelas[0]).toMatchObject({ valor: exigivel, saldo })
+      expect(resumirParcelas(parcelas).saldo).toBe(saldo)
+    },
+  )
+
   it("usa os títulos a receber, ordenados, somando os recebimentos", () => {
     const parcelas = montarParcelas(
       [

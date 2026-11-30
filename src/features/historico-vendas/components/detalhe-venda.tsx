@@ -138,7 +138,7 @@ export function DetalheVenda({
                         </p>
                       </TableCell>
                       <TableCell className="text-right">
-                        {formatarQuantidade(item.quantidade, 0)}
+                        {formatarQuantidade(item.quantidade)}
                       </TableCell>
                       <TableCell className="text-right">
                         {formatarMoeda(item.unitario)}
