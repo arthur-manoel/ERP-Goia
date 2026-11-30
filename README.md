@@ -37,7 +37,7 @@ Legenda: ⬜ não iniciado · 🟨 em andamento · ✅ concluído · ⛔ bloquea
 | Base compartilhada | ⬜ | `sequencias_automaticas` | [#6](https://github.com/arthur-manoel/ERP-Goia/issues/6) a [#10](https://github.com/arthur-manoel/ERP-Goia/issues/10), [#15](https://github.com/arthur-manoel/ERP-Goia/issues/15) |
 | Acesso e segurança | 🟨 | `usuarios`, `refresh_tokens`, `administradores_gerais`, `usuario_empresa`, `permissoes_usuario`, `auditoria` | [#11](https://github.com/arthur-manoel/ERP-Goia/issues/11) a [#14](https://github.com/arthur-manoel/ERP-Goia/issues/14), [#19](https://github.com/arthur-manoel/ERP-Goia/issues/19) |
 | Auditoria das operações | ✅ | `auditoria` | [#14](https://github.com/arthur-manoel/ERP-Goia/issues/14) |
-| Administração | ⬜ | `empresas`, `setores`, `tipos_setor`, `permissoes_setor`, `cargos` | [#16](https://github.com/arthur-manoel/ERP-Goia/issues/16) a [#18](https://github.com/arthur-manoel/ERP-Goia/issues/18) |
+| Administração | 🟨 | `empresas`, `setores`, `tipos_setor`, `permissoes_setor`, `cargos` | [#16](https://github.com/arthur-manoel/ERP-Goia/issues/16) a [#18](https://github.com/arthur-manoel/ERP-Goia/issues/18) |
 | Cadastros | 🟨 | `clientes`, `fornecedores`, `empresa_fornecedor`, `categorias`, `cores`, `tamanhos`, `tipos_produto` | [#20](https://github.com/arthur-manoel/ERP-Goia/issues/20) a [#25](https://github.com/arthur-manoel/ERP-Goia/issues/25) |
 | Produtos e ficha técnica | 🟨 | `produtos`, `produto_empresa`, `produto_variacoes`, `produto_fornecedor`, `ficha_tecnica`, `ficha_tecnica_item` | [#26](https://github.com/arthur-manoel/ERP-Goia/issues/26) a [#28](https://github.com/arthur-manoel/ERP-Goia/issues/28) |
 | Estoque | 🟨 | `locais_estoque`, `estoque`, `estoque_minimo_local`, `movimentacao_estoque`, `kardex`, `reserva_estoque` | [#29](https://github.com/arthur-manoel/ERP-Goia/issues/29) a [#32](https://github.com/arthur-manoel/ERP-Goia/issues/32) |
@@ -91,7 +91,9 @@ A tela `/estoque/insumos` reúne as posições físicas reais de produtos marcad
 
 Usuários autorizados podem configurar o mínimo por empresa, localização e produto. A quantidade reservada não participa do alerta. As posições existentes herdaram o limite anterior de `produto_empresa`; novas posições sem mínimo aparecem explicitamente como não configuradas.
 
-**Status: saldos, mínimos locais e indicador do dashboard integrados ao Prisma.** Cadastro de produtos, movimentações e demais indicadores do dashboard continuam nas entregas próprias; este fluxo não usa o adaptador em memória.
+**Status: saldos, mínimos locais e indicador do dashboard integrados ao Prisma.** Cadastro de produtos e demais indicadores do dashboard continuam nas entregas próprias. O fluxo de insumos usa o Prisma.
+
+As telas de movimentações e Kardex consultam o estoque persistido, registram operações manuais pela API oficial e exportam CSV e PDF. [Contrato de estoque](src/modules/movimentacoes-estoque/README.md).
 
 ---
 
@@ -579,6 +581,8 @@ Enviar ou incorporar a PR não executa DDL automaticamente.
 
 ## Histórico
 
+- 23/11/2026: tela de Empresas integrada à API do PR #155, com gestão global autenticada, edição parcial e revalidação da sessão. Validação com banco local e revisão de segurança em [docs/revisao-empresas.md](docs/revisao-empresas.md).
+
 - 20/11/2026: interface de fornecedores do produto em `/produtos`, com condições comerciais, principal, edição parcial e situação; grade existente reaproveitada. APIs de variações e produto-fornecedor pendentes de implementação pelo backend. Contrato em [docs/produtos-variacoes-fornecedores-ui.md](docs/produtos-variacoes-fornecedores-ui.md).
 
 - 11/11/2026: tela de auditoria em `/admin/auditoria`, filtros por período/usuário/tabela/registro, snapshots antes/depois e auditoria transacional dos catálogos. Contrato e cobertura em [src/modules/auditoria/README.md](src/modules/auditoria/README.md).
@@ -587,6 +591,7 @@ Enviar ou incorporar a PR não executa DDL automaticamente.
 
 | Data | Autor | Referência | Descrição |
 | --- | --- | --- | --- |
+| 2026-11-20 | Maria | `feature/lancamentos-financeiros-banco` | Tela de lançamentos com livro real, conta, categoria, saldo e auditoria. [Contrato financeiro](src/modules/lancamentos-financeiros/README.md). |
 | 2026-11-02 | Maria | `feature/auth-empresas-usuario` | Issue #12: descoberta em `/api/auth/empresas`, vínculos ativos sem permissão de módulo, preferência por usuário, seletor comum e proteção contra respostas atrasadas. Sem migration ou concessão automática. |
 | 2026-10-31 | — | `feature/21-vincular-fornecedores-empresas` | Backend e interface de associações empresa–fornecedor, condições comerciais independentes e elegibilidade de globais integrada a Compras. Sem alteração de schema ou histórico financeiro. |
 | 2026-10-31 | Alexsander Gabriel | `feature/integracao-api-categorias` | Integração da tela de categorias do PR #102 à API do PR #110, com busca, paginação, cadastro, edição e situação por empresa. Sem alterações no schema ou migrations. |

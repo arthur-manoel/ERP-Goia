@@ -84,6 +84,8 @@ novos recursos. As suítes próprias indicadas cobrem operações e regras adici
 | `/pedidos/{id}/itens/{idItem}` | PATCH; DELETE | PEDIDOS / E; E **e** X | S | A | I, unit/pedidos |
 | `/pedidos/{id}/fechar` | POST, fechamento comercial | PEDIDOS / E | S | A | I, unit/pedido-recebiveis |
 | `/pedidos/{id}/conta-a-receber` | GET | FINANCEIRO / L | S | A | I, unit/pedido-recebiveis |
+| `/financeiro/lancamentos`, `/financeiro/lancamentos/{id}`, `/financeiro/lancamentos/opcoes` | GET do livro, detalhe e opções | FINANCEIRO / L | S | A | I |
+| `/financeiro/lancamentos` | POST de lançamento manual | FINANCEIRO / L **e** C | S | A | I |
 | `/contas_receber`, `/contas_pagar`, `/despesas`, e respectivos `/{id}` | GET | FINANCEIRO / L | C | A | I, unit/contas_receber, unit/contas_pagar, unit/despesas |
 | `/contas_receber`, `/contas_pagar`, `/despesas` | POST | FINANCEIRO / C | C | A | I, suítes acima |
 | `/contas_receber/{id}`, `/contas_pagar/{id}`, `/despesas/{id}` | PUT, PATCH; DELETE | FINANCEIRO / E; X | C | A | I, suítes acima, unit/financeiro |
@@ -103,6 +105,8 @@ novos recursos. As suítes próprias indicadas cobrem operações e regras adici
 | `/estoque/kardex` | GET do histórico físico e saldo comprovado por posição | ESTOQUE / L | S | A | I, kardex.integration.test.mjs |
 | `/estoque/entradas`, `/estoque/saidas` | POST de movimentação | ESTOQUE / L **e** C | S | A | I, unit/movimentacoes-estoque (develop a5d3b72) |
 | `/estoque/ajustes` | POST de ajuste | ESTOQUE / L **e** E | S | A | I, unit/movimentacoes-estoque (develop a5d3b72) |
+| `/estoque/movimentacoes`, `/estoque/movimentacoes/catalogo` | GET de histórico e catálogo reais | ESTOQUE / L | S | A | I, telas-estoque.integration.test.mjs |
+| `/estoque/movimentacoes/exportar`, `/estoque/kardex/exportar` | GET de CSV/PDF filtrado | RELATORIOS / L **e** ESTOQUE / L | S | A | I, telas-estoque.integration.test.mjs |
 | `/estoque/movimentacoes/opcoes` | GET de opções demonstrativas autenticadas | ESTOQUE / L | S | A | I, unit/movimentacao/opcoes |
 | `/estoque-minimo` | GET; PUT de configuração | ESTOQUE / L; E | S | A | I, unit/estoque, estoque-minimo.integration.test.mjs |
 | `/estoque-minimo/empresas` | GET de vínculos autorizados para estoque | ESTOQUE / L por vínculo retornado | Cada vínculo | A | I, unit/estoque |
