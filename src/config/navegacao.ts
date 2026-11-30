@@ -134,6 +134,11 @@ export const navegacao: GrupoNavegacao[] = [
         href: "/producao/movimentacoes",
         icone: Route,
       },
+      {
+        titulo: "Relatório de produção",
+        href: "/producao/relatorio",
+        icone: Factory,
+      },
     ],
   },
   {
@@ -151,6 +156,11 @@ export const navegacao: GrupoNavegacao[] = [
         icone: ArrowLeftRight,
       },
       { titulo: "PDV", href: "/vendas", icone: BadgeDollarSign },
+      {
+        titulo: "Histórico de vendas",
+        href: "/vendas/historico",
+        icone: Receipt,
+      },
     ],
   },
   {
