@@ -40,6 +40,7 @@ it("parametriza entradas; três consultas paginadas no mesmo snapshot, sem N+1",
       busca,
       id_local_estoque: "2",
       id_produto: "3",
+      id_setor: "4",
       incluir_zerados: "false",
       pagina: "2",
       limite: "10",
@@ -54,8 +55,9 @@ it("parametriza entradas; três consultas paginadas no mesmo snapshot, sem N+1",
   const consultas = query.mock.calls.map(([sql]) => sql as Prisma.Sql)
   for (const sql of consultas) {
     expect(sql.sql).toContain("e.id_empresa = ?")
+    expect(sql.sql).toContain("e.id_setor = ?")
     expect(sql.sql).toContain("e.quantidade <> 0")
-    expect(sql.values).toEqual(expect.arrayContaining([10, 2, 3, busca]))
+    expect(sql.values).toEqual(expect.arrayContaining([10, 2, 3, 4, busca]))
     expect(sql.sql).not.toContain(busca)
     expect(sql.sql).not.toMatch(/FOR UPDATE|INSERT|DELETE|UPDATE /)
   }
