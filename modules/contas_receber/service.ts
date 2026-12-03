@@ -355,13 +355,14 @@ async function update(
           ? { observacao: data.observacao }
           : {}),
       }
-      const originalSale = immutable
-        ? null
-        : await repository.findVenda(
-            current.id_venda,
-            current.id_empresa,
-            database,
-          )
+      const originalSale =
+        current.id_fechamento !== null
+          ? null
+          : await repository.findVenda(
+              current.id_venda,
+              current.id_empresa,
+              database,
+            )
       if (!immutable && !originalSale)
         throw new ValidationError("Venda inexistente para esta empresa.")
       const vendaComFluxo = originalSale ? isClosedSale(originalSale) : false
@@ -369,7 +370,7 @@ async function update(
         assertManualSale(originalSale)
       // O fechamento preserva o valor original. Recebimentos e créditos de
       // cancelamento já atualizaram o saldo e a situação na própria transação.
-      if (current.id_fechamento !== null || vendaComFluxo || immutable) {
+      if (current.id_fechamento !== null || vendaComFluxo) {
         const after = await repository.patch(id, metadata, companies, database)
         await repository.auditFinancial(
           database,
@@ -381,6 +382,8 @@ async function update(
         )
         return toResponse(after)
       }
+      if (immutable)
+        return save(id, metadata, companies, database, actor, current, true)
       const effective = { ...current, ...data }
       const venda = await validateRelations(effective, companies, database)
       if (isClosedSale(venda)) {
