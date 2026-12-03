@@ -159,26 +159,26 @@ model clientes {
 }
 
 model compra_itens {
-  id             Int       @id @default(autoincrement())
-  id_compra      Int
-  id_produto     Int
-  id_cor         Int?
-  id_tamanho     Int?
-  quantidade     Decimal   @db.Decimal(15, 3)
-  valor_unitario Decimal   @default(0.00) @db.Decimal(15, 2)
-  valor_total    Decimal   @default(0.00) @db.Decimal(15, 2)
-  compras        compras   @relation(fields: [id_compra], references: [id], onDelete: Cascade, map: "fk_compra_item_compra")
-  cores          cores?    @relation(fields: [id_cor], references: [id], onDelete: Restrict, map: "fk_compra_item_cor")
-  produtos       produtos  @relation(fields: [id_produto], references: [id], map: "fk_compra_item_produto")
-  tamanhos       tamanhos? @relation(fields: [id_tamanho], references: [id], onDelete: Restrict, map: "fk_compra_item_tamanho")
+  id                       Int                        @id @default(autoincrement())
+  id_compra                Int
+  id_produto               Int
+  id_cor                   Int?
+  id_tamanho               Int?
+  quantidade               Decimal                    @db.Decimal(15, 3)
+  valor_unitario           Decimal                    @default(0.00) @db.Decimal(15, 2)
+  valor_total              Decimal                    @default(0.00) @db.Decimal(15, 2)
+  compras                  compras                    @relation(fields: [id_compra], references: [id], onDelete: Cascade, map: "fk_compra_item_compra")
+  cores                    cores?                     @relation(fields: [id_cor], references: [id], onDelete: Restrict, map: "fk_compra_item_cor")
+  produtos                 produtos                   @relation(fields: [id_produto], references: [id], map: "fk_compra_item_produto")
+  tamanhos                 tamanhos?                  @relation(fields: [id_tamanho], references: [id], onDelete: Restrict, map: "fk_compra_item_tamanho")
+  compra_recebimento_linha compra_recebimento_linha[]
+  item_nota_fiscal         item_nota_fiscal[]
 
   @@unique([id_compra, id_produto, id_cor, id_tamanho], map: "uk_compra_item_produto_variacao")
+  @@unique([id_compra, id, id_produto], map: "uk_compra_linha_produto")
   @@index([id_cor], map: "fk_compra_item_cor")
   @@index([id_produto], map: "fk_compra_item_produto")
   @@index([id_tamanho], map: "fk_compra_item_tamanho")
-  compra_recebimento_linha compra_recebimento_linha[]
-  @@unique([id_compra, id, id_produto], map: "uk_compra_linha_produto")
-  item_nota_fiscal         item_nota_fiscal[]
 }
 
 model compras {
@@ -206,9 +206,10 @@ model compras {
   nota_fiscal             nota_fiscal[]
   contas_pagar            contas_pagar[]
 
-  planos_pagamento_compra planos_pagamento_compra[]
-  chave_criacao           String?                   @db.VarChar(64)
-  hash_criacao            String?                   @db.Char(64)
+  planos_pagamento_compra  planos_pagamento_compra[]
+  chave_criacao            String?                    @db.VarChar(64)
+  hash_criacao             String?                    @db.Char(64)
+  compra_recebimento_linha compra_recebimento_linha[]
 
   @@unique([id_empresa, chave_criacao], map: "uk_compra_empresa_chave_criacao")
   @@unique([id, id_empresa], map: "uk_compra_id_empresa")
@@ -218,7 +219,6 @@ model compras {
   @@index([id_ordem_producao], map: "fk_compra_op")
   @@index([id_usuario], map: "fk_compra_usuario")
   @@index([id_empresa, status], map: "idx_compra_empresa_status")
-  compra_recebimento_linha compra_recebimento_linha[]
 }
 
 model compra_recebimento_linha {
@@ -613,29 +613,24 @@ model fornecedores {
 }
 
 model item_nota_fiscal {
-  id                                 Int                         @id @default(autoincrement())
-  id_nota_fiscal                     Int
-  numero_item                        Int
-  id_produto                         Int?
-  id_cor                             Int?
-  id_tamanho                         Int?
-  codigo_produto                     String?                     @db.VarChar(100)
-  descricao_produto                  String?                     @db.VarChar(255)
-  quantidade                         Decimal                     @db.Decimal(15, 3)
-  unidade                            String                      @db.VarChar(20)
-  tipo_valor                         item_nota_fiscal_tipo_valor @default(UNITARIO)
-  valor_unitario                     Decimal                     @db.Decimal(15, 2)
-  valor_total                        Decimal                     @db.Decimal(15, 2)
-  produto_cadastrado_automaticamente Boolean                     @default(false)
-  cores                              cores?                      @relation(fields: [id_cor], references: [id], onDelete: Restrict, map: "fk_item_nf_cor")
-  nota_fiscal                        nota_fiscal                 @relation(fields: [id_nota_fiscal], references: [id], onDelete: Cascade, map: "fk_item_nf_nota")
-  produtos                           produtos?                   @relation(fields: [id_produto], references: [id], onDelete: Restrict, map: "fk_item_nf_produto")
-  tamanhos                           tamanhos?                   @relation(fields: [id_tamanho], references: [id], onDelete: Restrict, map: "fk_item_nf_tamanho")
-
-  @@unique([id_nota_fiscal, numero_item], map: "uk_item_nf")
-  @@index([id_cor], map: "fk_item_nf_cor")
-  @@index([id_produto], map: "fk_item_nf_produto")
-  @@index([id_tamanho], map: "fk_item_nf_tamanho")
+  id                                                                            Int                         @id @default(autoincrement())
+  id_nota_fiscal                                                                Int
+  numero_item                                                                   Int
+  id_produto                                                                    Int?
+  id_cor                                                                        Int?
+  id_tamanho                                                                    Int?
+  codigo_produto                                                                String?                     @db.VarChar(100)
+  descricao_produto                                                             String?                     @db.VarChar(255)
+  quantidade                                                                    Decimal                     @db.Decimal(15, 3)
+  unidade                                                                       String                      @db.VarChar(20)
+  tipo_valor                                                                    item_nota_fiscal_tipo_valor @default(UNITARIO)
+  valor_unitario                                                                Decimal                     @db.Decimal(15, 2)
+  valor_total                                                                   Decimal                     @db.Decimal(15, 2)
+  produto_cadastrado_automaticamente                                            Boolean                     @default(false)
+  cores                                                                         cores?                      @relation(fields: [id_cor], references: [id], onDelete: Restrict, map: "fk_item_nf_cor")
+  nota_fiscal                                                                   nota_fiscal                 @relation(fields: [id_nota_fiscal], references: [id], onDelete: Cascade, map: "fk_item_nf_nota")
+  produtos                                                                      produtos?                   @relation(fields: [id_produto], references: [id], onDelete: Restrict, map: "fk_item_nf_produto")
+  tamanhos                                                                      tamanhos?                   @relation(fields: [id_tamanho], references: [id], onDelete: Restrict, map: "fk_item_nf_tamanho")
   id_empresa                                                                    Int?
   id_compra                                                                     Int?
   id_compra_item                                                                Int?
@@ -648,7 +643,12 @@ model item_nota_fiscal {
   setores                                                                       setores?                    @relation(fields: [id_setor], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_nf_linha_setor")
   produto_variacoes                                                             produto_variacoes?          @relation(fields: [id_variacao, id_empresa, id_produto], references: [id, id_empresa, id_produto], onDelete: Restrict, onUpdate: Restrict, map: "fk_nf_linha_variacao")
   nota_item_entrada                                                             nota_item_entrada[]
+
+  @@unique([id_nota_fiscal, numero_item], map: "uk_item_nf")
   @@unique([id, id_nota_fiscal, id_empresa, id_compra, id_compra_item, id_produto], map: "uk_nf_linha_identidade")
+  @@index([id_cor], map: "fk_item_nf_cor")
+  @@index([id_produto], map: "fk_item_nf_produto")
+  @@index([id_tamanho], map: "fk_item_nf_tamanho")
   @@index([id_nota_fiscal, id_empresa, id_compra], map: "fk_nf_linha_cab")
   @@index([id_compra, id_compra_item, id_produto], map: "fk_nf_linha_compra")
   @@index([id_local_estoque], map: "fk_nf_linha_local")
@@ -751,10 +751,10 @@ model locais_estoque {
   reserva_estoque                                                                         reserva_estoque[]
   transferencia_estoque_transferencia_estoque_id_empresa_id_local_destinoTolocais_estoque transferencia_estoque[] @relation("transferencia_estoque_id_empresa_id_local_destinoTolocais_estoque")
   transferencia_estoque_transferencia_estoque_id_empresa_id_local_origemTolocais_estoque  transferencia_estoque[] @relation("transferencia_estoque_id_empresa_id_local_origemTolocais_estoque")
+  item_nota_fiscal                                                                        item_nota_fiscal[]
 
   @@unique([id_empresa, nome], map: "uk_local_estoque_empresa_nome")
   @@unique([id_empresa, id], map: "idx_local_estoque_empresa_id")
-  item_nota_fiscal                                                                        item_nota_fiscal[]
 }
 
 model movimentacao_estoque {
@@ -787,24 +787,24 @@ model movimentacao_estoque {
   pedido_devolucao_destinacao_pedido_devolucao_destinacao_id_movimento_entrada_id_empresaTomovimentacao_estoque pedido_devolucao_destinacao[] @relation("pedido_devolucao_destinacao_id_movimento_entrada_id_empresaTomovimentacao_estoque")
   pedido_devolucao_destinacao_pedido_devolucao_destinacao_id_movimento_saida_id_empresaTomovimentacao_estoque   pedido_devolucao_destinacao[] @relation("pedido_devolucao_destinacao_id_movimento_saida_id_empresaTomovimentacao_estoque")
   pedido_devolucao_linha                                                                                        pedido_devolucao_linha[]
+  compra_recebimento_linha                                                                                      compra_recebimento_linha?
 
   @@unique([id_empresa, chave_operacao], map: "uk_movimento_empresa_operacao")
   @@unique([id, id_empresa], map: "uk_movimento_id_empresa")
+  @@unique([id, id_empresa, id_produto], map: "uk_mov_compra_produto")
   @@index([id_empresa], map: "fk_mov_estoque_empresa")
   @@index([id_local_estoque], map: "fk_mov_estoque_local")
   @@index([id_produto], map: "fk_mov_estoque_produto")
   @@index([id_setor], map: "fk_mov_estoque_setor")
   @@index([id_usuario], map: "fk_mov_estoque_usuario")
   @@index([id_variacao, id_empresa, id_produto], map: "fk_movimento_variacao")
-  compra_recebimento_linha                                                                                      compra_recebimento_linha?
-  @@unique([id, id_empresa, id_produto], map: "uk_mov_compra_produto")
 }
 
 model movimentacoes_financeiras {
   id                   Int                              @id @default(autoincrement())
   id_empresa           Int
-  id_categoria Int?
-  categoria_financeira categoria_financeira? @relation(fields: [id_categoria, id_empresa], references: [id, id_empresa], onUpdate: Restrict, onDelete: Restrict, map: "fk_mov_fin_categoria_empresa")
+  id_categoria         Int?
+  categoria_financeira categoria_financeira?            @relation(fields: [id_categoria, id_empresa], references: [id, id_empresa], onUpdate: Restrict, onDelete: Restrict, map: "fk_mov_fin_categoria_empresa")
   id_conta_bancaria    Int
   tipo                 movimentacoes_financeiras_tipo
   origem               movimentacoes_financeiras_origem
@@ -867,41 +867,41 @@ model nota_item_entrada {
 }
 
 model nota_fiscal {
-  id                 Int                @id @default(autoincrement())
-  id_empresa         Int
-  id_local_estoque   Int?
-  id_fornecedor      Int
-  id_pedido_compra   Int?
-  id_compra          Int?
-  id_setor_destino   Int?
-  numero             String             @db.VarChar(30)
-  serie              String             @db.VarChar(10)
-  chave_acesso       String             @unique(map: "uk_nf_chave_acesso") @db.VarChar(44)
-  status             nota_fiscal_status @default(PENDENTE)
-  data_emissao       DateTime?          @db.DateTime(0)
-  data_recebimento   DateTime?          @db.DateTime(0)
-  valor_total        Decimal            @default(0.00) @db.Decimal(15, 2)
-  entrada_processada Boolean            @default(false)
-  data_processamento DateTime?          @db.DateTime(0)
-  observacao         String?            @db.VarChar(255)
-  item_nota_fiscal   item_nota_fiscal[]
-  setores            setores?           @relation(fields: [id_setor_destino], references: [id], onDelete: Restrict, map: "fk_nf_setor_destino")
-  compras            compras?           @relation(fields: [id_compra], references: [id], onDelete: Restrict, map: "fk_nota_fiscal_compra")
-  empresas           empresas           @relation(fields: [id_empresa], references: [id], map: "fk_nota_fiscal_empresa")
-  fornecedores       fornecedores       @relation(fields: [id_fornecedor], references: [id], map: "fk_nota_fiscal_fornecedor")
-  locais_estoque     locais_estoque?    @relation(fields: [id_local_estoque], references: [id], onDelete: Restrict, map: "fk_nota_fiscal_local")
-  pedido_compra      pedido_compra?     @relation(fields: [id_pedido_compra], references: [id], map: "fk_nota_fiscal_pedido")
+  id                                                                                 Int                @id @default(autoincrement())
+  id_empresa                                                                         Int
+  id_local_estoque                                                                   Int?
+  id_fornecedor                                                                      Int
+  id_pedido_compra                                                                   Int?
+  id_compra                                                                          Int?
+  id_setor_destino                                                                   Int?
+  numero                                                                             String             @db.VarChar(30)
+  serie                                                                              String             @db.VarChar(10)
+  chave_acesso                                                                       String             @unique(map: "uk_nf_chave_acesso") @db.VarChar(44)
+  status                                                                             nota_fiscal_status @default(PENDENTE)
+  data_emissao                                                                       DateTime?          @db.DateTime(0)
+  data_recebimento                                                                   DateTime?          @db.DateTime(0)
+  valor_total                                                                        Decimal            @default(0.00) @db.Decimal(15, 2)
+  entrada_processada                                                                 Boolean            @default(false)
+  data_processamento                                                                 DateTime?          @db.DateTime(0)
+  observacao                                                                         String?            @db.VarChar(255)
+  item_nota_fiscal                                                                   item_nota_fiscal[]
+  setores                                                                            setores?           @relation(fields: [id_setor_destino], references: [id], onDelete: Restrict, map: "fk_nf_setor_destino")
+  compras                                                                            compras?           @relation(fields: [id_compra], references: [id], onDelete: Restrict, map: "fk_nota_fiscal_compra")
+  empresas                                                                           empresas           @relation(fields: [id_empresa], references: [id], map: "fk_nota_fiscal_empresa")
+  fornecedores                                                                       fornecedores       @relation(fields: [id_fornecedor], references: [id], map: "fk_nota_fiscal_fornecedor")
+  locais_estoque                                                                     locais_estoque?    @relation(fields: [id_local_estoque], references: [id], onDelete: Restrict, map: "fk_nota_fiscal_local")
+  pedido_compra                                                                      pedido_compra?     @relation(fields: [id_pedido_compra], references: [id], map: "fk_nota_fiscal_pedido")
+  versao                                                                             Int                @default(1)
+  justificativa_valores                                                              String?            @db.VarChar(255)
+  item_nota_fiscal_item_nota_fiscal_id_nota_fiscal_id_empresa_id_compraTonota_fiscal item_nota_fiscal[] @relation("item_nota_fiscal_id_nota_fiscal_id_empresa_id_compraTonota_fiscal")
 
   @@unique([id_empresa, numero, serie], map: "uk_nf_empresa_numero_serie")
+  @@unique([id, id_empresa, id_compra], map: "uk_nf_identidade_compra")
   @@index([id_setor_destino], map: "fk_nf_setor_destino")
   @@index([id_compra], map: "fk_nota_fiscal_compra")
   @@index([id_fornecedor], map: "fk_nota_fiscal_fornecedor")
   @@index([id_local_estoque], map: "fk_nota_fiscal_local")
   @@index([id_pedido_compra], map: "fk_nota_fiscal_pedido")
-  versao                                                                             Int                @default(1)
-  justificativa_valores                                                              String?            @db.VarChar(255)
-  item_nota_fiscal_item_nota_fiscal_id_nota_fiscal_id_empresa_id_compraTonota_fiscal item_nota_fiscal[] @relation("item_nota_fiscal_id_nota_fiscal_id_empresa_id_compraTonota_fiscal")
-  @@unique([id, id_empresa, id_compra], map: "uk_nf_identidade_compra")
 }
 
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
@@ -937,7 +937,8 @@ model ordem_producao {
   pedido_compra                     pedido_compra[]
   reserva_estoque                   reserva_estoque[]
 
-  pedido_cliente pedido_cliente? @relation(fields: [id_pedido_cliente], references: [id], onDelete: Restrict, map: "fk_ordem_producao_pedido_cliente")
+  pedido_cliente          pedido_cliente?          @relation(fields: [id_pedido_cliente], references: [id], onDelete: Restrict, map: "fk_ordem_producao_pedido_cliente")
+  producao_lote_protocolo producao_lote_protocolo?
 
   @@unique([id_empresa, id], map: "uk_op_empresa_id")
   @@unique([id_empresa, numero], map: "uk_ordem_producao_empresa_numero")
@@ -945,7 +946,6 @@ model ordem_producao {
   @@index([id_local_estoque], map: "fk_ordem_producao_local")
   @@index([id_usuario], map: "fk_ordem_producao_usuario")
   @@index([id_pedido_cliente], map: "fk_ordem_producao_pedido_cliente")
-  producao_lote_protocolo           producao_lote_protocolo?
 }
 
 model ordem_producao_consumo_planejado {
@@ -967,25 +967,25 @@ model ordem_producao_consumo_planejado {
 }
 
 model ordem_producao_fluxo_setor {
-  producao_confirmacao        producao_confirmacao[]
-  producao_apontamento_evento producao_apontamento_evento[]
-  ordem_producao_apontamento  ordem_producao_apontamento[]
-  status                      ordem_producao_etapa_status   @default(PENDENTE)
-  data_inicio                 DateTime?                     @db.DateTime(3)
-  data_conclusao              DateTime?                     @db.DateTime(3)
-  id                          Int                           @id @default(autoincrement())
-  id_ordem_producao           Int
-  id_setor                    Int
-  ordem                       Int
-  ordem_producao              ordem_producao                @relation(fields: [id_ordem_producao], references: [id], onDelete: Cascade, map: "fk_op_fluxo_ordem")
-  setores                     setores                       @relation(fields: [id_setor], references: [id], map: "fk_op_fluxo_setor")
+  producao_confirmacao                                                                                              producao_confirmacao[]
+  producao_apontamento_evento                                                                                       producao_apontamento_evento[]
+  ordem_producao_apontamento                                                                                        ordem_producao_apontamento[]
+  status                                                                                                            ordem_producao_etapa_status   @default(PENDENTE)
+  data_inicio                                                                                                       DateTime?                     @db.DateTime(3)
+  data_conclusao                                                                                                    DateTime?                     @db.DateTime(3)
+  id                                                                                                                Int                           @id @default(autoincrement())
+  id_ordem_producao                                                                                                 Int
+  id_setor                                                                                                          Int
+  ordem                                                                                                             Int
+  ordem_producao                                                                                                    ordem_producao                @relation(fields: [id_ordem_producao], references: [id], onDelete: Cascade, map: "fk_op_fluxo_ordem")
+  setores                                                                                                           setores                       @relation(fields: [id_setor], references: [id], map: "fk_op_fluxo_setor")
+  producao_remessa_producao_remessa_id_ordem_producao_id_etapa_destino_id_setor_destinoToordem_producao_fluxo_setor producao_remessa[]            @relation("producao_remessa_id_ordem_producao_id_etapa_destino_id_setor_destinoToordem_producao_fluxo_setor")
+  producao_remessa_producao_remessa_id_ordem_producao_id_etapa_origem_id_setor_origemToordem_producao_fluxo_setor   producao_remessa[]            @relation("producao_remessa_id_ordem_producao_id_etapa_origem_id_setor_origemToordem_producao_fluxo_setor")
 
   @@unique([id_ordem_producao, id, id_setor], map: "uk_op_etapa_id_setor")
   @@unique([id_ordem_producao, ordem], map: "uk_op_fluxo_ordem")
   @@unique([id_ordem_producao, id_setor], map: "uk_op_fluxo_setor")
   @@index([id_setor], map: "fk_op_fluxo_setor")
-  producao_remessa_producao_remessa_id_ordem_producao_id_etapa_destino_id_setor_destinoToordem_producao_fluxo_setor producao_remessa[]            @relation("producao_remessa_id_ordem_producao_id_etapa_destino_id_setor_destinoToordem_producao_fluxo_setor")
-  producao_remessa_producao_remessa_id_ordem_producao_id_etapa_origem_id_setor_origemToordem_producao_fluxo_setor   producao_remessa[]            @relation("producao_remessa_id_ordem_producao_id_etapa_origem_id_setor_origemToordem_producao_fluxo_setor")
 }
 
 model ordem_producao_item {
@@ -1008,7 +1008,8 @@ model ordem_producao_item {
   tamanhos                         tamanhos?                          @relation(fields: [id_tamanho], references: [id], onDelete: Restrict, map: "fk_op_item_tamanho")
   ordem_producao_movimentacao_item ordem_producao_movimentacao_item[]
 
-  pedido_cliente_item pedido_cliente_item? @relation(fields: [id_pedido_cliente_item], references: [id], onDelete: Restrict, map: "fk_ordem_producao_item_pedido_item")
+  pedido_cliente_item                                                                                                             pedido_cliente_item?               @relation(fields: [id_pedido_cliente_item], references: [id], onDelete: Restrict, map: "fk_ordem_producao_item_pedido_item")
+  ordem_producao_movimentacao_item_ordem_producao_movimentacao_item_id_ordem_producao_id_ordem_producao_itemToordem_producao_item ordem_producao_movimentacao_item[] @relation("ordem_producao_movimentacao_item_id_ordem_producao_id_ordem_producao_itemToordem_producao_item")
 
   @@unique([id_ordem_producao, id], map: "uk_op_item_ordem_id")
   @@index([id_cor], map: "fk_op_item_cor")
@@ -1016,55 +1017,54 @@ model ordem_producao_item {
   @@index([id_produto], map: "fk_op_item_produto")
   @@index([id_tamanho], map: "fk_op_item_tamanho")
   @@index([id_pedido_cliente_item], map: "fk_ordem_producao_item_pedido_item")
-  ordem_producao_movimentacao_item_ordem_producao_movimentacao_item_id_ordem_producao_id_ordem_producao_itemToordem_producao_item ordem_producao_movimentacao_item[] @relation("ordem_producao_movimentacao_item_id_ordem_producao_id_ordem_producao_itemToordem_producao_item")
 }
 
 model ordem_producao_movimentacao_item {
-  id                                Int                               @id @default(autoincrement())
-  id_movimentacao                   Int
-  id_ordem_producao_item            Int
-  quantidade                        Decimal                           @db.Decimal(16, 3)
-  ordem_producao_item               ordem_producao_item               @relation(fields: [id_ordem_producao_item], references: [id], onDelete: Cascade, map: "fk_op_mov_item_item")
-  ordem_producao_movimentacao_setor ordem_producao_movimentacao_setor @relation(fields: [id_movimentacao], references: [id], onDelete: Cascade, map: "fk_op_mov_item_mov")
-
-  @@unique([id_movimentacao, id_ordem_producao_item], map: "uk_op_mov_item")
-  @@index([id_ordem_producao_item], map: "idx_op_mov_item_op")
+  id                                                                                                                                      Int                                @id @default(autoincrement())
+  id_movimentacao                                                                                                                         Int
+  id_ordem_producao_item                                                                                                                  Int
+  quantidade                                                                                                                              Decimal                            @db.Decimal(16, 3)
+  ordem_producao_item                                                                                                                     ordem_producao_item                @relation(fields: [id_ordem_producao_item], references: [id], onDelete: Cascade, map: "fk_op_mov_item_item")
+  ordem_producao_movimentacao_setor                                                                                                       ordem_producao_movimentacao_setor  @relation(fields: [id_movimentacao], references: [id], onDelete: Cascade, map: "fk_op_mov_item_mov")
   id_ordem_producao                                                                                                                       Int?
   ordem_producao_item_ordem_producao_movimentacao_item_id_ordem_producao_id_ordem_producao_itemToordem_producao_item                      ordem_producao_item?               @relation("ordem_producao_movimentacao_item_id_ordem_producao_id_ordem_producao_itemToordem_producao_item", fields: [id_ordem_producao, id_ordem_producao_item], references: [id_ordem_producao, id], onUpdate: Restrict, map: "fk_lote_linha_item")
   ordem_producao_movimentacao_setor_ordem_producao_movimentacao_item_id_movimentacao_id_ordem_producaoToordem_producao_movimentacao_setor ordem_producao_movimentacao_setor? @relation("ordem_producao_movimentacao_item_id_movimentacao_id_ordem_producaoToordem_producao_movimentacao_setor", fields: [id_movimentacao, id_ordem_producao], references: [id, id_ordem_producao], onUpdate: Restrict, map: "fk_lote_linha_mov")
   producao_recebimento_item                                                                                                               producao_recebimento_item[]
+
+  @@unique([id_movimentacao, id_ordem_producao_item], map: "uk_op_mov_item")
   @@unique([id, id_movimentacao, id_ordem_producao], map: "uk_lote_linha_ordem")
+  @@index([id_ordem_producao_item], map: "idx_op_mov_item_op")
   @@index([id_ordem_producao, id_ordem_producao_item], map: "fk_lote_linha_item")
   @@index([id_movimentacao, id_ordem_producao], map: "fk_lote_linha_mov")
 }
 
 model ordem_producao_movimentacao_setor {
-  id                                                                          Int                                      @id @default(autoincrement())
-  id_ordem_producao                                                           Int
-  id_setor_origem                                                             Int?
-  id_setor_destino                                                            Int
-  quantidade                                                                  Decimal?                                 @db.Decimal(16, 3)
-  id_usuario_envio                                                            Int?
-  id_usuario_recebimento                                                      Int?
-  status                                                                      ordem_producao_movimentacao_setor_status @default(ENTREGUE)
-  data_envio                                                                  DateTime                                 @default(now()) @db.DateTime(0)
-  data_recebimento                                                            DateTime?                                @db.DateTime(0)
-  observacao                                                                  String?                                  @db.VarChar(255)
-  ordem_producao_movimentacao_item                                            ordem_producao_movimentacao_item[]
-  setores_ordem_producao_movimentacao_setor_id_setor_destinoTosetores         setores                                  @relation("ordem_producao_movimentacao_setor_id_setor_destinoTosetores", fields: [id_setor_destino], references: [id], onUpdate: NoAction, map: "fk_op_movimentacao_destino")
-  ordem_producao                                                              ordem_producao                           @relation(fields: [id_ordem_producao], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "fk_op_movimentacao_ordem")
-  setores_ordem_producao_movimentacao_setor_id_setor_origemTosetores          setores?                                 @relation("ordem_producao_movimentacao_setor_id_setor_origemTosetores", fields: [id_setor_origem], references: [id], onUpdate: NoAction, map: "fk_op_movimentacao_origem")
-  usuarios_ordem_producao_movimentacao_setor_id_usuario_envioTousuarios       usuarios?                                @relation("ordem_producao_movimentacao_setor_id_usuario_envioTousuarios", fields: [id_usuario_envio], references: [id], onUpdate: NoAction, map: "fk_op_movimentacao_usuario_envio")
-  usuarios_ordem_producao_movimentacao_setor_id_usuario_recebimentoTousuarios usuarios?                                @relation("ordem_producao_movimentacao_setor_id_usuario_recebimentoTousuarios", fields: [id_usuario_recebimento], references: [id], onUpdate: NoAction, map: "fk_op_movimentacao_usuario_recebimento")
+  id                                                                                                                                     Int                                      @id @default(autoincrement())
+  id_ordem_producao                                                                                                                      Int
+  id_setor_origem                                                                                                                        Int?
+  id_setor_destino                                                                                                                       Int
+  quantidade                                                                                                                             Decimal?                                 @db.Decimal(16, 3)
+  id_usuario_envio                                                                                                                       Int?
+  id_usuario_recebimento                                                                                                                 Int?
+  status                                                                                                                                 ordem_producao_movimentacao_setor_status @default(ENTREGUE)
+  data_envio                                                                                                                             DateTime                                 @default(now()) @db.DateTime(0)
+  data_recebimento                                                                                                                       DateTime?                                @db.DateTime(0)
+  observacao                                                                                                                             String?                                  @db.VarChar(255)
+  ordem_producao_movimentacao_item                                                                                                       ordem_producao_movimentacao_item[]
+  setores_ordem_producao_movimentacao_setor_id_setor_destinoTosetores                                                                    setores                                  @relation("ordem_producao_movimentacao_setor_id_setor_destinoTosetores", fields: [id_setor_destino], references: [id], onUpdate: NoAction, map: "fk_op_movimentacao_destino")
+  ordem_producao                                                                                                                         ordem_producao                           @relation(fields: [id_ordem_producao], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "fk_op_movimentacao_ordem")
+  setores_ordem_producao_movimentacao_setor_id_setor_origemTosetores                                                                     setores?                                 @relation("ordem_producao_movimentacao_setor_id_setor_origemTosetores", fields: [id_setor_origem], references: [id], onUpdate: NoAction, map: "fk_op_movimentacao_origem")
+  usuarios_ordem_producao_movimentacao_setor_id_usuario_envioTousuarios                                                                  usuarios?                                @relation("ordem_producao_movimentacao_setor_id_usuario_envioTousuarios", fields: [id_usuario_envio], references: [id], onUpdate: NoAction, map: "fk_op_movimentacao_usuario_envio")
+  usuarios_ordem_producao_movimentacao_setor_id_usuario_recebimentoTousuarios                                                            usuarios?                                @relation("ordem_producao_movimentacao_setor_id_usuario_recebimentoTousuarios", fields: [id_usuario_recebimento], references: [id], onUpdate: NoAction, map: "fk_op_movimentacao_usuario_recebimento")
+  producao_remessa                                                                                                                       producao_remessa?
+  ordem_producao_movimentacao_item_ordem_producao_movimentacao_item_id_movimentacao_id_ordem_producaoToordem_producao_movimentacao_setor ordem_producao_movimentacao_item[]       @relation("ordem_producao_movimentacao_item_id_movimentacao_id_ordem_producaoToordem_producao_movimentacao_setor")
 
+  @@unique([id, id_ordem_producao], map: "uk_lote_mov_ordem")
   @@index([id_setor_destino], map: "fk_op_movimentacao_destino")
   @@index([id_setor_origem], map: "fk_op_movimentacao_origem")
   @@index([id_usuario_envio], map: "fk_op_movimentacao_usuario_envio")
   @@index([id_usuario_recebimento], map: "fk_op_movimentacao_usuario_recebimento")
   @@index([id_ordem_producao, data_envio], map: "idx_op_movimentacao_ordem")
-  producao_remessa                                                                                                                       producao_remessa?
-  ordem_producao_movimentacao_item_ordem_producao_movimentacao_item_id_movimentacao_id_ordem_producaoToordem_producao_movimentacao_setor ordem_producao_movimentacao_item[]       @relation("ordem_producao_movimentacao_item_id_movimentacao_id_ordem_producaoToordem_producao_movimentacao_setor")
-  @@unique([id, id_ordem_producao], map: "uk_lote_mov_ordem")
 }
 
 model pagamentos_pagar {
@@ -1087,6 +1087,7 @@ model pagamentos_pagar {
 }
 
 model pagamentos_receber {
+  reembolsos_balcao         pedido_reembolso[]
   id_usuario                Int?
   id_conta_bancaria         Int?
   chave_idempotencia        String?                     @db.VarChar(128)
@@ -1109,6 +1110,7 @@ model pagamentos_receber {
   movimentacoes_financeiras movimentacoes_financeiras[]
 
   @@unique([id_empresa, chave_idempotencia], map: "uk_pagamento_receber_empresa_chave")
+  @@unique([id, id_empresa], map: "uk_pagamento_original_empresa")
   @@index([id_empresa], map: "idx_pagamentos_receber_empresa")
   @@index([id_conta_receber], map: "idx_pagamentos_receber_conta")
   @@index([id_conta_bancaria, id_empresa], map: "idx_pagamento_receber_banco_empresa")
@@ -1432,13 +1434,13 @@ model produto_variacoes {
   movimentacao_estoque  movimentacao_estoque[]
   reserva_estoque       reserva_estoque[]
   transferencia_estoque transferencia_estoque[]
+  item_nota_fiscal      item_nota_fiscal[]
 
   @@unique([id_empresa, id_produto, id_cor, id_tamanho], map: "uk_produto_variacao")
   @@unique([id, id_empresa, id_produto], map: "uk_variacao_identidade_empresa_produto")
   @@index([id_cor], map: "fk_produto_variacao_cor")
   @@index([id_produto], map: "fk_produto_variacao_produto")
   @@index([id_tamanho], map: "fk_produto_variacao_tamanho")
-  item_nota_fiscal      item_nota_fiscal[]
 }
 
 model produtos {
@@ -1602,9 +1604,9 @@ model setores {
   reserva_estoque                                                                               reserva_estoque[]
   empresas                                                                                      empresas                            @relation(fields: [id_empresa], references: [id], onDelete: Cascade, map: "fk_setores_empresa")
   usuario_empresa                                                                               usuario_empresa[]
+  item_nota_fiscal                                                                              item_nota_fiscal[]
 
   @@unique([id_empresa, nome], map: "uk_setor_empresa_nome")
-  item_nota_fiscal                                                                              item_nota_fiscal[]
 }
 
 model tamanhos {
@@ -1677,17 +1679,17 @@ model usuario_empresa {
   pedido_entrega_estorno                                                             pedido_entrega_estorno[]
   pedido_fechamento_estorno                                                          pedido_fechamento_estorno[]
   pedido_reembolso                                                                   pedido_reembolso[]
+  producao_recebimento                                                               producao_recebimento[]
 
   @@unique([id_usuario, id_empresa], map: "uk_usuario_empresa_usuario_empresa")
   @@unique([id, id_empresa], map: "uk_usuario_empresa_id_empresa")
   @@index([id_cargo], map: "fk_usuario_empresa_cargo")
   @@index([id_empresa], map: "fk_usuario_empresa_empresa")
   @@index([id_setor], map: "fk_usuario_empresa_setor")
-  producao_recebimento                                                               producao_recebimento[]
 }
 
 model usuarios {
-  empresas_inativadas empresas[] @relation("EmpresaInativador")
+  empresas_inativadas                                                                                  empresas[]                          @relation("EmpresaInativador")
   ordem_producao_apontamento                                                                           ordem_producao_apontamento[]
   pedido_cliente_fechamento                                                                            pedido_cliente_fechamento[]
   id                                                                                                   Int                                 @id @default(autoincrement())
@@ -1745,6 +1747,7 @@ model venda {
   valor_acrescimo           Decimal                     @default(0) @db.Decimal(15, 2)
   observacao                String?                     @db.Text
   data_atualizacao          DateTime                    @updatedAt
+  pedido_cancelamento       pedido_cancelamento[]
   item_venda                item_venda[]
   parcelas                  venda_parcelas[]
   historico_status          venda_status_historico[]
@@ -2411,7 +2414,10 @@ model notificacao_interna {
 model pedido_cancelamento {
   id                                                                             Int                         @id @default(autoincrement())
   id_empresa                                                                     Int
-  id_pedido_cliente                                                              Int
+  id_pedido_cliente                                                              Int?
+  id_venda                                                                       Int?
+  venda                                                                          venda?                      @relation(fields: [id_empresa, id_venda], references: [id_empresa, id], onDelete: Restrict, onUpdate: Restrict, map: "fk_cancelamento_venda")
+  pedido_devolucao_linha                                                         pedido_devolucao_linha[]
   id_solicitante                                                                 Int
   tipo                                                                           String                      @db.VarChar(20)
   id_entrega                                                                     Int?
@@ -2437,7 +2443,7 @@ model pedido_cancelamento {
   usuario_empresa_pedido_cancelamento_id_decisor_id_empresaTousuario_empresa     usuario_empresa?            @relation("pedido_cancelamento_id_decisor_id_empresaTousuario_empresa", fields: [id_decisor, id_empresa], references: [id_usuario, id_empresa], onUpdate: Restrict, map: "fk_cancelamento_decisor")
   pedido_cliente_entrega                                                         pedido_cliente_entrega?     @relation(fields: [id_entrega, id_pedido_cliente], references: [id, id_pedido_cliente], onUpdate: Restrict, map: "fk_cancelamento_entrega")
   pedido_cliente_fechamento                                                      pedido_cliente_fechamento?  @relation(fields: [id_fechamento_referencia, id_empresa, id_pedido_cliente], references: [id, id_empresa, id_pedido_cliente], onUpdate: Restrict, map: "fk_cancelamento_fechamento")
-  pedido_cliente                                                                 pedido_cliente              @relation(fields: [id_pedido_cliente, id_empresa], references: [id, id_empresa], onUpdate: Restrict, map: "fk_cancelamento_pedido")
+  pedido_cliente                                                                 pedido_cliente?             @relation(fields: [id_pedido_cliente, id_empresa], references: [id, id_empresa], onUpdate: Restrict, map: "fk_cancelamento_pedido")
   usuario_empresa_pedido_cancelamento_id_solicitante_id_empresaTousuario_empresa usuario_empresa             @relation("pedido_cancelamento_id_solicitante_id_empresaTousuario_empresa", fields: [id_solicitante, id_empresa], references: [id_usuario, id_empresa], onUpdate: Restrict, map: "fk_cancelamento_solicitante")
   pedido_credito_receber                                                         pedido_credito_receber[]
   pedido_entrega_estorno                                                         pedido_entrega_estorno[]
@@ -2503,13 +2509,17 @@ model pedido_devolucao_destinacao {
 model pedido_devolucao_linha {
   id                           Int                            @id @default(autoincrement())
   id_empresa                   Int
-  id_entrega_estorno           Int
-  id_movimento_saida           Int                            @unique(map: "uk_devolucao_movimento_saida")
+  id_entrega_estorno           Int?
+  id_cancelamento_venda        Int?
+  pedido_cancelamento          pedido_cancelamento?           @relation(fields: [id_cancelamento_venda, id_empresa], references: [id, id_empresa], onDelete: Restrict, onUpdate: Restrict, map: "fk_devolucao_cancelamento_venda")
+  id_movimento_saida           Int
   quantidade_prevista          Decimal                        @db.Decimal(15, 3)
-  pedido_entrega_estorno       pedido_entrega_estorno         @relation(fields: [id_entrega_estorno, id_empresa], references: [id, id_empresa], onUpdate: Restrict, map: "fk_devolucao_estorno")
+  pedido_entrega_estorno       pedido_entrega_estorno?        @relation(fields: [id_entrega_estorno, id_empresa], references: [id, id_empresa], onUpdate: Restrict, map: "fk_devolucao_estorno")
   movimentacao_estoque         movimentacao_estoque           @relation(fields: [id_movimento_saida, id_empresa], references: [id, id_empresa], onUpdate: Restrict, map: "fk_devolucao_movimento")
   pedido_devolucao_recebimento pedido_devolucao_recebimento[]
 
+  @@unique([id_entrega_estorno, id_movimento_saida], map: "uk_devolucao_estorno_movimento")
+  @@unique([id_cancelamento_venda, id_movimento_saida], map: "uk_devolucao_venda_movimento")
   @@unique([id, id_empresa], map: "uk_devolucao_linha_id_empresa")
   @@index([id_entrega_estorno, id_empresa], map: "fk_devolucao_estorno")
   @@index([id_movimento_saida, id_empresa], map: "fk_devolucao_movimento")
@@ -2577,6 +2587,8 @@ model pedido_reembolso {
   id_empresa                Int
   id_credito                Int
   id_conta_bancaria         Int
+  id_pagamento_original     Int?
+  pagamento_original        pagamentos_receber?         @relation(fields: [id_pagamento_original, id_empresa], references: [id, id_empresa], onDelete: Restrict, onUpdate: Restrict, map: "fk_reembolso_pagamento_original")
   id_usuario                Int
   valor                     Decimal                     @db.Decimal(15, 2)
   data_pagamento            DateTime
@@ -2665,7 +2677,6 @@ enum producao_confirmacao_tipo {
   CONFIRMACAO
   LEGADO
 }
-
 
 model producao_lote_protocolo {
   id_empresa           Int

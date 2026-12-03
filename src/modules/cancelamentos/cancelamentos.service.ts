@@ -9,6 +9,7 @@ import {
 } from "@/modules/reservas/operacoes"
 import { acesso, exigir, podeConsultar } from "./cancelamentos.authorization"
 import { preparar, mostrarPrevia, projetarEfeitos } from "./cancelamentos.plano"
+import { prepararBalcao } from "./cancelamentos.balcao"
 import { buscar } from "./cancelamentos.execucao"
 import { evento } from "@/modules/notificacoes/notificacoes.service"
 import type { Escopo, Solicitar } from "./cancelamentos.schema"
@@ -153,7 +154,7 @@ export async function reavaliar(
   motivo: string,
 ) {
   const a = await acesso(tx, ctx)
-  exigir(a.solicitar || a.gerente)
+  exigir(a.solicitar || a.solicitarVenda || a.gerente)
   const row = await buscar(tx, ctx, id)
   if (
     row.executado_em ||
@@ -164,7 +165,54 @@ export async function reavaliar(
     throw new ConflictError(
       "Somente uma solicitação ainda não executada pode ser reavaliada.",
     )
-  const p = await preparar(tx, ctx, row.id_pedido_cliente, {
+  if (row.id_venda !== null) {
+    exigir(a.solicitarVenda || a.gerente)
+    const plano = row.plano_efeitos as unknown as {
+      itens: { idItem: number; quantidade: string }[]
+    }
+    const nova = await prepararBalcao(tx, ctx, row.id_venda, plano.itens)
+    if (nova.hashEstado !== hashEstado)
+      throw new ConflictError("Atualize a prévia da venda.")
+    if (nova.efeitos.referenciaInconsistente)
+      throw new ConflictError(
+        "Regularize as referências da venda antes de reavaliar.",
+      )
+    const exige = row.exige_aprovacao || nova.efeitos.exigeAprovacao
+    const atualizada = await tx.pedido_cancelamento.update({
+      where: { id },
+      data: {
+        hash_estado: nova.hashEstado,
+        plano_efeitos: nova.efeitos,
+        exige_aprovacao: exige,
+        referencia_inconsistente: false,
+        ultima_falha: null,
+        status: exige ? "AGUARDANDO_APROVACAO" : "AGUARDANDO_EXECUCAO",
+        id_decisor: null,
+        decisao: null,
+        motivo_decisao: null,
+        decidido_em: null,
+        fechado_em_referencia: nova.venda.data_entrega,
+        limite_sem_aprovacao: nova.prazo.limite,
+      },
+    })
+    await auditar(tx, ctx, "pedido_cancelamento", id, row, {
+      ...atualizada,
+      motivoReavaliacao: motivo,
+    })
+    await evento(
+      tx,
+      ctx,
+      id,
+      "REAVALIADO",
+      exige ? "GERENCIA" : "SOLICITANTE",
+      "Cancelamento de venda reavaliado",
+      `Solicitação ${id} atualizada.`,
+      nova.hashEstado,
+    )
+    return { id, status: atualizada.status }
+  }
+  exigir(a.solicitar || a.gerente)
+  const p = await preparar(tx, ctx, row.id_pedido_cliente!, {
     tipo: row.tipo as Escopo["tipo"],
     ...(row.id_entrega ? { idEntrega: row.id_entrega } : {}),
   })
@@ -247,12 +295,22 @@ export async function listar(
   pagina: number,
   limite: number,
   idPedido?: number,
+  idVenda?: number,
 ) {
   const a = await acesso(tx, ctx)
   exigir(podeConsultar(a))
   const where = {
     id_empresa: ctx.idEmpresa,
     ...(idPedido ? { id_pedido_cliente: idPedido } : {}),
+    ...(idVenda ? { id_venda: idVenda } : {}),
+    ...(!a.gerente && !a.estoque && !a.financeiro
+      ? {
+          OR: [
+            ...(a.lerPedido ? [{ id_pedido_cliente: { not: null } }] : []),
+            ...(a.lerVenda ? [{ id_venda: { not: null } }] : []),
+          ],
+        }
+      : {}),
   }
   const [rows, total] = await Promise.all([
     tx.pedido_cancelamento.findMany({
@@ -260,7 +318,10 @@ export async function listar(
       orderBy: { id: "desc" },
       skip: (pagina - 1) * limite,
       take: limite,
-      include: { pedido_cliente: { select: { numero: true } } },
+      include: {
+        pedido_cliente: { select: { numero: true } },
+        venda: { select: { numero: true } },
+      },
     }),
     tx.pedido_cancelamento.count({ where }),
   ])
@@ -268,7 +329,8 @@ export async function listar(
     itens: rows.map((r) => ({
       id: r.id,
       idPedido: r.id_pedido_cliente,
-      numeroPedido: r.pedido_cliente.numero,
+      idVenda: r.id_venda,
+      numeroPedido: r.pedido_cliente?.numero ?? r.venda?.numero ?? "—",
       tipo: r.tipo,
       status: r.status,
       motivo: r.motivo,
@@ -285,20 +347,32 @@ export async function detalhe(tx: Tx, ctx: Contexto, id: number) {
   const a = await acesso(tx, ctx)
   exigir(podeConsultar(a))
   const row = await buscar(tx, ctx, id)
-  const pedido = await tx.pedido_cliente.findUniqueOrThrow({
-    where: { id: row.id_pedido_cliente },
-    select: { numero: true, status: true },
-  })
-  const entregas = await tx.pedido_cliente_entrega.findMany({
-    where: { id_pedido_cliente: row.id_pedido_cliente },
-    select: { id: true, numero_entrega: true, status: true },
-    orderBy: { id: "asc" },
-  })
+  if (!a.gerente && !a.estoque && !a.financeiro)
+    exigir(row.id_venda ? a.lerVenda : a.lerPedido)
+  const pedido = row.id_venda
+    ? await tx.venda.findFirstOrThrow({
+        where: { id: row.id_venda, id_empresa: ctx.idEmpresa },
+        select: { numero: true, status: true },
+      })
+    : await tx.pedido_cliente.findFirstOrThrow({
+        where: { id: row.id_pedido_cliente!, id_empresa: ctx.idEmpresa },
+        select: { numero: true, status: true },
+      })
+  const entregas = row.id_pedido_cliente
+    ? await tx.pedido_cliente_entrega.findMany({
+        where: { id_pedido_cliente: row.id_pedido_cliente },
+        select: { id: true, numero_entrega: true, status: true },
+        orderBy: { id: "asc" },
+      })
+    : []
   const linhas = a.estoque
     ? await tx.pedido_devolucao_linha.findMany({
         where: {
           id_empresa: ctx.idEmpresa,
-          pedido_entrega_estorno: { id_cancelamento: id },
+          OR: [
+            { pedido_entrega_estorno: { id_cancelamento: id } },
+            { id_cancelamento_venda: id },
+          ],
         },
         orderBy: { id: "asc" },
         include: {
@@ -337,6 +411,7 @@ export async function detalhe(tx: Tx, ctx: Contexto, id: number) {
   return {
     id: row.id,
     idPedido: row.id_pedido_cliente,
+    idVenda: row.id_venda,
     numeroPedido: pedido.numero,
     statusPedido: pedido.status,
     tipo: row.tipo,
@@ -385,25 +460,44 @@ export async function detalhe(tx: Tx, ctx: Contexto, id: number) {
         destinacoes: r.pedido_devolucao_destinacao,
       })),
     })),
-    creditos: creditos.map((c) => ({
-      id: c.id,
-      idTitulo: c.id_conta_receber,
-      valor: c.valor.toFixed(2),
-      saldoAnulado: c.saldo_anulado.toFixed(2),
-      restituir: c.valor_restituir.toFixed(2),
-      reembolsado: c.pedido_reembolso
-        .reduce((s, r) => s.plus(r.valor), new Prisma.Decimal(0))
-        .toFixed(2),
-      reembolsos: c.pedido_reembolso.map((r) => ({
-        id: r.id,
-        idResponsavel: r.id_usuario,
-        valor: r.valor.toFixed(2),
-        data: r.data_pagamento,
-        idContaBancaria: r.id_conta_bancaria,
-        referencia: r.referencia,
-        idMovimentos: r.movimentacoes_financeiras.map((m) => m.id),
+    creditos: await Promise.all(
+      creditos.map(async (c) => ({
+        id: c.id,
+        idTitulo: c.id_conta_receber,
+        pagamentosOriginais: row.id_venda
+          ? await tx.pagamentos_receber.findMany({
+              where: {
+                id_conta_receber: c.id_conta_receber,
+                id_empresa: ctx.idEmpresa,
+                status: "CONFIRMADO",
+                id_conta_bancaria: { not: null },
+              },
+              select: {
+                id: true,
+                valor: true,
+                id_conta_bancaria: true,
+                forma_pagamento: true,
+              },
+              orderBy: { id: "asc" },
+            })
+          : [],
+        valor: c.valor.toFixed(2),
+        saldoAnulado: c.saldo_anulado.toFixed(2),
+        restituir: c.valor_restituir.toFixed(2),
+        reembolsado: c.pedido_reembolso
+          .reduce((s, r) => s.plus(r.valor), new Prisma.Decimal(0))
+          .toFixed(2),
+        reembolsos: c.pedido_reembolso.map((r) => ({
+          id: r.id,
+          idResponsavel: r.id_usuario,
+          valor: r.valor.toFixed(2),
+          data: r.data_pagamento,
+          idContaBancaria: r.id_conta_bancaria,
+          referencia: r.referencia,
+          idMovimentos: r.movimentacoes_financeiras.map((m) => m.id),
+        })),
       })),
-    })),
+    ),
     opcoes: {
       locais: a.estoque
         ? await tx.locais_estoque.findMany({

@@ -2,6 +2,7 @@ import "server-only"
 import { randomUUID } from "node:crypto"
 import { Prisma } from "@/generated/prisma/client"
 import { prisma } from "@/lib/prisma"
+import { auditar, conferir, executar } from "@/modules/reservas/operacoes"
 import type { ContextoVenda } from "./vendas.authorization"
 import { VendaError } from "./vendas.error"
 import type { CriarVenda, EditarVenda, ListarVenda } from "./vendas.schema"
@@ -44,6 +45,8 @@ function serializar(
     id: venda.id,
     idEmpresa: venda.id_empresa,
     numero: venda.numero,
+    versao: venda.data_atualizacao.toISOString(),
+    statusFinanceiro: venda.status_financeiro,
     idCliente: venda.id_cliente,
     cliente: venda.clientes?.nome_razao_social ?? null,
     idPedido: venda.id_pedido_cliente,
@@ -56,6 +59,7 @@ function serializar(
     acrescimo: venda.valor_acrescimo.toFixed(2),
     total: venda.valor_total.toFixed(2),
     items: venda.item_venda.map((item) => ({
+      id: item.id,
       idProduto: item.id_produto,
       produto: item.produtos.nome,
       codigo: item.produtos.codigo,
@@ -115,6 +119,13 @@ async function carregarItens(
       409,
       "Um ou mais produtos não estão disponíveis nesta empresa.",
     )
+  if (
+    itens.some(
+      (item) =>
+        !vinculos.get(item.idProduto)!.preco_venda.eq(item.valorUnitario),
+    )
+  )
+    await conferir(tx, ctx, [["VENDAS", "editar"]])
   return itens.map((item) => {
     const vinculo = vinculos.get(item.idProduto)!
     const variacoes = vinculo.produtos.produto_variacoes
@@ -151,6 +162,11 @@ async function carregarItens(
     )
       throw new VendaError(409, "A variação selecionada não está ativa.")
     const quantidade = new Prisma.Decimal(item.quantidade)
+    if (quantidade.lte(0))
+      throw new VendaError(
+        400,
+        "Informe uma quantidade positiva com até três casas.",
+      )
     const valorUnitario = new Prisma.Decimal(item.valorUnitario)
     const valorTotal = quantidade.mul(valorUnitario).toDecimalPlaces(2)
     if (valorTotal.gt(LIMITE_MOEDA))
@@ -166,7 +182,7 @@ async function carregarItens(
   })
 }
 
-async function validarVinculos(
+export async function validarVinculos(
   tx: Prisma.TransactionClient,
   ctx: ContextoVenda,
   idCliente: number | null,
@@ -196,7 +212,7 @@ async function validarVinculos(
   }
 }
 
-async function buscar(
+export async function buscarVenda(
   tx: Prisma.TransactionClient,
   ctx: ContextoVenda,
   id: number,
@@ -209,9 +225,9 @@ async function buscar(
   return venda
 }
 
-async function validarEditavel(
+export async function validarEditavel(
   tx: Prisma.TransactionClient,
-  venda: Awaited<ReturnType<typeof buscar>>,
+  venda: Awaited<ReturnType<typeof buscarVenda>>,
 ) {
   const [fechamentos, recebiveis, reservas, parcelas] = await Promise.all([
     tx.pedido_cliente_fechamento.count({
@@ -297,94 +313,112 @@ export async function listarVendas(ctx: ContextoVenda, filtros: ListarVenda) {
 }
 
 export async function consultarVenda(ctx: ContextoVenda, id: number) {
-  return serializar(await buscar(prisma, ctx, id))
+  return serializar(await buscarVenda(prisma, ctx, id))
 }
 
 export async function criarVenda(ctx: ContextoVenda, input: CriarVenda) {
   return prisma.$transaction(
     async (tx) => {
       await tx.$queryRaw`SELECT id FROM empresas WHERE id = ${ctx.idEmpresa} FOR UPDATE`
-      await validarVinculos(tx, ctx, input.idCliente, null)
-      const itens = await carregarItens(tx, ctx, input.itens)
-      const montantes = valores(
-        itens,
-        input.desconto,
-        input.frete,
-        input.acrescimo,
-      )
-      const numero = `PDV-${new Date().getFullYear()}-${randomUUID().slice(0, 12).toUpperCase()}`
-      const venda = await tx.venda.create({
-        data: {
-          id_empresa: ctx.idEmpresa,
-          id_usuario: ctx.idUsuario,
-          id_cliente: input.idCliente,
-          // O vínculo do pedido é criado exclusivamente pelo fechamento financeiro.
-          id_pedido_cliente: null,
-          numero,
-          status: "RASCUNHO",
-          canal_venda: "BALCAO",
-          valor_subtotal: montantes.subtotal,
-          valor_desconto: montantes.desc,
-          valor_frete: montantes.shipping,
-          valor_acrescimo: montantes.surcharge,
-          valor_total: montantes.total,
-          item_venda: {
-            create: itens,
-          },
-          historico_status: {
-            create: {
-              id_usuario_empresa: ctx.idUsuarioEmpresa,
-              status_anterior: null,
-              status_novo: "RASCUNHO",
-              observacao: "Venda criada pelo PDV.",
-            },
-          },
-        },
-        include,
-      })
-      return serializar(
-        venda as Prisma.vendaGetPayload<{ include: typeof include }>,
-      )
+      return criarRascunho(tx, ctx, input)
     },
     { isolationLevel: "Serializable", timeout: 15000 },
   )
+}
+
+export async function criarVendaIdempotente(
+  ctx: ContextoVenda,
+  input: CriarVenda,
+  chave: string,
+) {
+  return executar(
+    ctx,
+    chave,
+    "RASCUNHO_BALCAO",
+    input,
+    [["VENDAS", "criar"]],
+    (tx) => criarRascunho(tx, ctx, input),
+  )
+}
+
+async function criarRascunho(
+  tx: Prisma.TransactionClient,
+  ctx: ContextoVenda,
+  input: CriarVenda,
+) {
+  if (input.idPedido != null)
+    throw new VendaError(409, "Use o fluxo de pedidos comerciais.")
+  if (new Prisma.Decimal(input.desconto).gt(0))
+    await conferir(tx, ctx, [["VENDAS", "editar"]])
+  await validarVinculos(tx, ctx, input.idCliente, null)
+  const itens = await carregarItens(tx, ctx, input.itens)
+  const montantes = valores(itens, input.desconto, input.frete, input.acrescimo)
+  const numero = `PDV-${new Date().getFullYear()}-${randomUUID().slice(0, 12).toUpperCase()}`
+  const venda = await tx.venda.create({
+    data: {
+      id_empresa: ctx.idEmpresa,
+      id_usuario: ctx.idUsuario,
+      id_cliente: input.idCliente,
+      // O vínculo do pedido é criado exclusivamente pelo fechamento financeiro.
+      id_pedido_cliente: null,
+      numero,
+      status: "RASCUNHO",
+      canal_venda: "BALCAO",
+      valor_subtotal: montantes.subtotal,
+      valor_desconto: montantes.desc,
+      valor_frete: montantes.shipping,
+      valor_acrescimo: montantes.surcharge,
+      valor_total: montantes.total,
+      item_venda: {
+        create: itens,
+      },
+      historico_status: {
+        create: {
+          id_usuario_empresa: ctx.idUsuarioEmpresa,
+          status_anterior: null,
+          status_novo: "RASCUNHO",
+          observacao: "Venda criada pelo PDV.",
+        },
+      },
+    },
+    include,
+  })
+  const criado = serializar(venda)
+  await auditar(tx, ctx, "venda", venda.id, null, criado)
+  return criado
 }
 
 export async function editarVenda(
   ctx: ContextoVenda,
   id: number,
   input: EditarVenda,
+  versao?: string,
 ) {
   return prisma.$transaction(
     async (tx) => {
       await tx.$queryRaw`SELECT id FROM empresas WHERE id = ${ctx.idEmpresa} FOR UPDATE`
-      const atual = await buscar(tx, ctx, id)
+      const atual = await buscarVenda(tx, ctx, id)
       await validarEditavel(tx, atual)
-      if (
-        atual.status !== "RASCUNHO" &&
-        (input.status !== "CANCELADA" || Object.keys(input).length !== 1)
-      )
+      if (atual.status !== "RASCUNHO" || atual.id_pedido_cliente !== null)
         throw new VendaError(
           409,
-          "Vendas concluídas só podem ser canceladas por esta tela.",
+          "Use o fluxo de origem ou solicite o cancelamento no histórico.",
+        )
+      if (input.status !== undefined && input.status !== "RASCUNHO")
+        throw new VendaError(
+          409,
+          "Use a confirmação de venda ou o processo de cancelamento.",
+        )
+      if (input.idPedido != null)
+        throw new VendaError(409, "Use o fluxo de pedidos comerciais.")
+      if (versao && atual.data_atualizacao.toISOString() !== versao)
+        throw new VendaError(
+          409,
+          "O rascunho mudou. Abra a versão atual antes de editar.",
         )
       const idCliente =
         input.idCliente === undefined ? atual.id_cliente : input.idCliente
       await validarVinculos(tx, ctx, idCliente, null)
-
-      if (input.status !== undefined) {
-        if (
-          atual.status === "CANCELADA" ||
-          (atual.status !== "RASCUNHO" && input.status !== "CANCELADA")
-        )
-          throw new VendaError(409, "Transição de status não permitida.")
-        if (input.status === "CONFIRMADA" && atual.item_venda.length === 0)
-          throw new VendaError(
-            409,
-            "Inclua ao menos um item antes de concluir a venda.",
-          )
-      }
-
       const itens = input.itens
         ? await carregarItens(tx, ctx, input.itens)
         : atual.item_venda.map((item) => ({
@@ -403,37 +437,15 @@ export async function editarVenda(
         await tx.item_venda.deleteMany({
           where: { id_empresa: ctx.idEmpresa, id_venda: id },
         })
-      const status = input.status ?? atual.status
       const venda = await tx.venda.update({
         where: { id_empresa_id: { id_empresa: ctx.idEmpresa, id } },
         data: {
           id_cliente: idCliente,
-          id_pedido_cliente:
-            input.status === "CANCELADA" ? null : atual.id_pedido_cliente,
           valor_subtotal: montantes.subtotal,
           valor_desconto: montantes.desc,
           valor_frete: montantes.shipping,
           valor_acrescimo: montantes.surcharge,
           valor_total: montantes.total,
-          status,
-          ...(input.status === "CANCELADA"
-            ? { status_financeiro: "CANCELADA" as const }
-            : {}),
-          ...(input.status && input.status !== atual.status
-            ? {
-                historico_status: {
-                  create: {
-                    id_usuario_empresa: ctx.idUsuarioEmpresa,
-                    status_anterior: atual.status,
-                    status_novo: input.status,
-                    observacao:
-                      input.status === "CANCELADA"
-                        ? "Cancelada pelo PDV."
-                        : "Concluída pelo PDV.",
-                  },
-                },
-              }
-            : {}),
           ...(input.itens
             ? {
                 item_venda: {
@@ -444,9 +456,9 @@ export async function editarVenda(
         },
         include,
       })
-      return serializar(
-        venda as Prisma.vendaGetPayload<{ include: typeof include }>,
-      )
+      const depois = serializar(venda)
+      await auditar(tx, ctx, "venda", id, serializar(atual), depois)
+      return depois
     },
     { isolationLevel: "Serializable", timeout: 15000 },
   )
@@ -455,9 +467,10 @@ export async function editarVenda(
 export async function excluirVenda(ctx: ContextoVenda, id: number) {
   return prisma.$transaction(
     async (tx) => {
-      const venda = await buscar(tx, ctx, id)
+      await tx.$queryRaw`SELECT id FROM empresas WHERE id = ${ctx.idEmpresa} FOR UPDATE`
+      const venda = await buscarVenda(tx, ctx, id)
       await validarEditavel(tx, venda)
-      if (venda.status !== "RASCUNHO")
+      if (venda.status !== "RASCUNHO" || venda.id_pedido_cliente !== null)
         throw new VendaError(
           409,
           "Somente vendas em rascunho podem ser excluídas; cancele as demais.",

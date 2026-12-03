@@ -69,6 +69,10 @@ function isClosedSale(
   venda: NonNullable<Awaited<ReturnType<typeof repository.findVenda>>>,
 ) {
   return (
+    (venda.canal_venda === "BALCAO" &&
+      venda.id_pedido_cliente === null &&
+      ((venda.status === "ENTREGUE" && venda.data_entrega !== null) ||
+        (venda.status === "RASCUNHO" && venda.numero.startsWith("PDV-")))) ||
     venda._count.pedido_cliente_fechamento > 0 ||
     (venda.pedido_cliente?._count.pedido_cliente_fechamento ?? 0) > 0 ||
     venda.pedido_cliente?.status === "CONCLUIDO"
@@ -80,7 +84,7 @@ function assertManualSale(
 ) {
   if (isClosedSale(venda))
     throw new ConflictError(
-      "Venda de pedido fechado não permite títulos manuais adicionais nem alteração do plano financeiro.",
+      "Esta venda possui um fluxo próprio de faturamento. Use-o para gerar títulos ou ajustar o plano financeiro.",
     )
   if (venda.status === "CANCELADA" || venda.status_financeiro === "CANCELADA")
     throw new ConflictError(

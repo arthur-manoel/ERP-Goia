@@ -92,10 +92,23 @@ export const destinacaoSchema = z.strictObject({
 })
 export const reembolsoSchema = recebimentoSchema
   .omit({ formaPagamento: true })
-  .extend({ idCredito: id, data: dataRecebimento })
+  .extend({
+    idCredito: id,
+    data: dataRecebimento,
+    idPagamentoOriginal: id.optional(),
+  })
 export const paginaSchema = z.strictObject({
   pagina: z.coerce.number().int().min(1).max(1000000).default(1),
   limite: z.coerce.number().int().min(1).max(100).default(25),
 })
 export type Escopo = z.infer<typeof escopo>
 export type Solicitar = z.infer<typeof solicitarSchema>
+
+export const escolhaVendaSchema = z.strictObject({ idItem: id, quantidade })
+const itensVenda = z.array(escolhaVendaSchema).min(1).max(100).optional()
+export const previaBalcaoSchema = z.strictObject({ itens: itensVenda })
+export const solicitarBalcaoSchema = z.strictObject({
+  itens: itensVenda,
+  motivo,
+  hashEstado: z.string().regex(/^[a-f0-9]{64}$/),
+})

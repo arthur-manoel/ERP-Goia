@@ -1,5 +1,6 @@
 "use client"
 
+import Link from "next/link"
 import { useEffect, useState } from "react"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -269,6 +270,14 @@ export function DetalheVenda({
         </Tabs>
 
         <DialogFooter>
+          {venda.pedido === "—" && venda.status !== "RASCUNHO" && (
+            <Link
+              className="my-auto text-sm underline"
+              href={`/vendas/pedidos/cancelamentos?venda=${venda.id}`}
+            >
+              Acompanhar cancelamento
+            </Link>
+          )}
           <Button variant="outline" onClick={onClose}>
             Fechar
           </Button>
