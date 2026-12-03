@@ -57,7 +57,19 @@ type Resultado = {
   parcelas: number
 }
 type Pagamento = { chave: string; forma: string; conta: number; valor: string }
-type Tentativa = { chave: string; caminho: string; body: object }
+type Checkout = {
+  local: number
+  categoria: number
+  pagamentos: Pagamento[]
+  condicao: number
+  vencimentos: string[]
+}
+type Tentativa = {
+  chave: string
+  caminho: string
+  body: object
+  checkout?: Checkout
+}
 type Saldo = { fisica: string; reservada: string; disponivel: string }
 type Requisitar = ReturnType<typeof useAutenticacao>["requisitar"]
 
@@ -240,6 +252,8 @@ function VendasLoja({
   const [vendas, setVendas] = useState<Venda[]>([])
   const [busca, setBusca] = useState("")
   const [buscaCliente, setBuscaCliente] = useState("")
+  const [clientes, setClientes] = useState<OpcoesPedidos["clientes"]>([])
+  const erroRef = useRef<HTMLParagraphElement>(null)
   const [selecionado, setSelecionado] = useState(0)
   const [editando, setEditando] = useState<Venda | null>(null)
   const [aberto, setAberto] = useState(false)
@@ -321,6 +335,30 @@ function VendasLoja({
     }
   }, [busca, consultar])
 
+  useEffect(() => {
+    const controle = new AbortController()
+    const timer = setTimeout(() => {
+      consultar(
+        `/api/vendas/opcoes?cliente=${encodeURIComponent(buscaCliente)}`,
+        { signal: controle.signal },
+      )
+        .then(ler<Opcoes>)
+        .then((v) => {
+          if (!controle.signal.aborted) setClientes(v.clientes)
+        })
+        .catch((e: Error) => {
+          if (!controle.signal.aborted) setErroConsulta(e.message)
+        })
+    }, 250)
+    return () => {
+      clearTimeout(timer)
+      controle.abort()
+    }
+  }, [buscaCliente, consultar])
+  useEffect(() => {
+    if (erro) erroRef.current?.focus()
+  }, [erro])
+
   const subtotal = itens.reduce(
     (v, item) =>
       v +
@@ -374,6 +412,24 @@ function VendasLoja({
     setResultado(null)
     setMensagem("")
     setAberto(true)
+    if (venda) {
+      const filtro = new URLSearchParams()
+      for (const produto of new Set(venda.items.map((item) => item.idProduto)))
+        filtro.append("produto", String(produto))
+      void consultar(`/api/vendas/opcoes?${filtro}`)
+        .then(ler<Opcoes>)
+        .then(({ produtos }) =>
+          setItens((linhas) =>
+            linhas.map((item) => {
+              const p = produtos.find((opcao) => opcao.id === item.produto)
+              return p
+                ? { ...item, grade: p.variacoes, temGrade: p.temGrade }
+                : item
+            }),
+          ),
+        )
+        .catch((e: Error) => setErroConsulta(e.message))
+    }
   }
 
   function adicionar() {
@@ -531,6 +587,9 @@ function VendasLoja({
         : await enviar<Venda>({
             chave: crypto.randomUUID(),
             caminho: "/api/vendas",
+            checkout: confirmar
+              ? { local, categoria, pagamentos, condicao, vencimentos }
+              : undefined,
             body,
           })
       setEditando(venda)
@@ -567,23 +626,76 @@ function VendasLoja({
     }
   }
 
+  function restaurarRascunho(venda: Venda, checkout?: Checkout) {
+    if (checkout) {
+      abrir(venda)
+      setLocal(checkout.local)
+      setCategoria(checkout.categoria)
+      setPagamentos(checkout.pagamentos)
+      setCondicao(checkout.condicao)
+      setVencimentos(checkout.vencimentos)
+      setMensagem(
+        "Rascunho e pagamento recuperados. Confira os campos antes de confirmar.",
+      )
+    } else {
+      setMensagem(
+        `Rascunho ${venda.numero} recuperado. Abra o rascunho para continuar.`,
+      )
+      setAberto(false)
+      setItens([])
+      setPagamentos([])
+    }
+  }
   async function recuperar() {
     if (!tentativa || rodando.current) return
     rodando.current = true
     setOcupado(true)
     setErro("")
     try {
-      if (tentativa.caminho.endsWith("/confirmar"))
+      if (tentativa.caminho.endsWith("/confirmar")) {
         setResultado(await enviar<Resultado>(tentativa, true))
-      else {
-        const venda = await enviar<Venda>(tentativa, true)
-        setMensagem(
-          `Rascunho ${venda.numero} recuperado. Abra o rascunho para continuar.`,
+        setAberto(false)
+        setItens([])
+        setPagamentos([])
+      } else
+        restaurarRascunho(
+          await enviar<Venda>(tentativa, true),
+          tentativa.checkout,
         )
-      }
-      setAberto(false)
-      setItens([])
-      setPagamentos([])
+      atualizar((n) => n + 1)
+    } catch (e) {
+      setErro((e as Error).message)
+    } finally {
+      rodando.current = false
+      setOcupado(false)
+    }
+  }
+
+  async function reconciliar() {
+    if (!tentativa || rodando.current) return
+    rodando.current = true
+    setOcupado(true)
+    setErro("")
+    try {
+      const r = await ler<{ tipo: string; resultado: unknown }>(
+        await consultar("/api/vendas/tentativa", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ chave: tentativa.chave }),
+        }),
+      )
+      definirTentativa(null)
+      if (r.tipo === "CONFIRMAR_VENDA_BALCAO") {
+        setResultado(r.resultado as Resultado)
+        setAberto(false)
+        setItens([])
+        setPagamentos([])
+      } else if (r.tipo === "RASCUNHO_BALCAO") {
+        restaurarRascunho(r.resultado as Venda, tentativa.checkout)
+      } else
+        setMensagem(
+          "A tentativa anterior não foi gravada e foi encerrada. Você pode continuar.",
+        )
       atualizar((n) => n + 1)
     } catch (e) {
       setErro((e as Error).message)
@@ -671,12 +783,20 @@ function VendasLoja({
             mesma operação antes de iniciar outra venda.
           </p>
           <Button onClick={recuperar} disabled={ocupado}>
-            Verificar resultado da tentativa
+            Repetir a mesma tentativa
+          </Button>
+          <Button variant="outline" onClick={reconciliar} disabled={ocupado}>
+            Conferir e encerrar tentativa
           </Button>
         </div>
       )}
       {erro && (
-        <p role="alert" className="text-destructive">
+        <p
+          ref={erroRef}
+          tabIndex={-1}
+          role="alert"
+          className="text-destructive"
+        >
           {erro}
         </p>
       )}
@@ -706,15 +826,24 @@ function VendasLoja({
                   valor={cliente}
                   onChange={setCliente}
                   vazio="Consumidor final"
-                  opcoes={opcoes.clientes
-                    .filter(
-                      (c) =>
-                        c.id === cliente ||
-                        c.nome_razao_social
-                          .toLocaleLowerCase()
-                          .includes(buscaCliente.toLocaleLowerCase()),
-                    )
-                    .map((c) => ({ id: c.id, nome: c.nome_razao_social }))}
+                  opcoes={[
+                    ...clientes.map((c) => ({
+                      id: c.id,
+                      nome: c.nome_razao_social,
+                    })),
+                    ...(cliente && !clientes.some((c) => c.id === cliente)
+                      ? [
+                          {
+                            id: cliente,
+                            nome:
+                              editando?.idCliente === cliente &&
+                              editando.cliente
+                                ? editando.cliente
+                                : "Cliente selecionado",
+                          },
+                        ]
+                      : []),
+                  ]}
                 />
               </Campo>
             </section>

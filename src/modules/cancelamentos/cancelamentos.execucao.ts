@@ -192,7 +192,7 @@ export async function executarEstorno(tx: Tx, ctx: Contexto, id: number) {
   if (row.exige_aprovacao) {
     const decisor = await acesso(tx, { ...ctx, idUsuario: row.id_decisor! })
     exigir(
-      decisor.gerente,
+      row.id_venda ? decisor.gerenteVenda : decisor.gerente,
       "A autorização gerencial não está mais ativa; reavalie a solicitação.",
     )
   }
@@ -488,12 +488,12 @@ export async function destinarAvaria(
   id: number,
   input: z.infer<typeof schemas.destinacaoSchema>,
 ) {
+  const row = await buscar(tx, ctx, id)
   const a = await acesso(tx, ctx)
   exigir(
-    a.editarEstoque && a.gerente,
+    a.editarEstoque && (row.id_venda ? a.gerenteVenda : a.gerente),
     "A destinação de avaria exige estoque e autorização gerencial ativa.",
   )
-  const row = await buscar(tx, ctx, id)
   if (!row.executado_em || row.status !== "EXECUTADA_PENDENCIAS")
     throw new ConflictError("Não há estorno com pendências em execução.")
   const r = await tx.pedido_devolucao_recebimento.findFirst({
@@ -597,7 +597,6 @@ export async function reembolsar(
         id_empresa: ctx.idEmpresa,
         id_conta_receber: credito.id_conta_receber,
         status: "CONFIRMADO",
-        id_conta_bancaria: input.idContaBancaria,
       },
       select: { id: true, valor: true },
     })

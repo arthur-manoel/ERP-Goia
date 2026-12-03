@@ -38,6 +38,9 @@ export function avaliarVinculo(
   return {
     administrador,
     gerente,
+    gerenteVenda:
+      administrador ||
+      Boolean(link.cargos?.aprova_cancelamento && permite("VENDAS", "ler")),
     lerPedido: permite("PEDIDOS", "ler"),
     lerVenda: permite("VENDAS", "ler"),
     solicitarVenda: permite("VENDAS", "ler") && permite("VENDAS", "excluir"),

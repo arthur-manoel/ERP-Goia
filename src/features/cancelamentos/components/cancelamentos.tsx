@@ -1096,10 +1096,7 @@ function FormularioReembolso({
               ...(d.idVenda
                 ? { idPagamentoOriginal: Number(f.get("pagamento")) }
                 : {}),
-              idContaBancaria: d.idVenda
-                ? originais.find((p) => p.id === Number(f.get("pagamento")))
-                    ?.id_conta_bancaria
-                : Number(f.get("conta")),
+              idContaBancaria: Number(f.get("conta")),
               referencia: f.get("referencia") || null,
               observacao: f.get("observacao") || null,
             })
@@ -1127,13 +1124,12 @@ function FormularioReembolso({
               nome: `#${p.id} · ${p.forma_pagamento ?? "Pagamento"} · R$ ${p.valor}`,
             }))}
           />
-        ) : (
-          <Selecionar
-            name="conta"
-            titulo="Conta de saída"
-            itens={d.opcoes.contas}
-          />
-        )}
+        ) : null}
+        <Selecionar
+          name="conta"
+          titulo="Conta de saída do reembolso"
+          itens={d.opcoes.contas}
+        />
         <Campo titulo="Referência">
           <Input name="referencia" maxLength={100} />
         </Campo>

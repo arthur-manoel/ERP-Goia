@@ -355,9 +355,21 @@ async function update(
           ? { observacao: data.observacao }
           : {}),
       }
+      const originalSale = immutable
+        ? null
+        : await repository.findVenda(
+            current.id_venda,
+            current.id_empresa,
+            database,
+          )
+      if (!immutable && !originalSale)
+        throw new ValidationError("Venda inexistente para esta empresa.")
+      const vendaComFluxo = originalSale ? isClosedSale(originalSale) : false
+      if (changed && vendaComFluxo && originalSale)
+        assertManualSale(originalSale)
       // O fechamento preserva o valor original. Recebimentos e créditos de
       // cancelamento já atualizaram o saldo e a situação na própria transação.
-      if (current.id_fechamento !== null) {
+      if (current.id_fechamento !== null || vendaComFluxo || immutable) {
         const after = await repository.patch(id, metadata, companies, database)
         await repository.auditFinancial(
           database,
@@ -369,24 +381,13 @@ async function update(
         )
         return toResponse(after)
       }
-      if (immutable)
-        return save(id, metadata, companies, database, actor, current, true)
-      const originalSale = await repository.findVenda(
-        current.id_venda,
-        current.id_empresa,
-        database,
-      )
-      if (!originalSale)
-        throw new ValidationError("Venda inexistente para esta empresa.")
-      if (isClosedSale(originalSale)) {
-        if (changed) assertManualSale(originalSale)
-        return save(id, metadata, companies, database, actor, current, true)
-      }
       const effective = { ...current, ...data }
       const venda = await validateRelations(effective, companies, database)
       if (isClosedSale(venda)) {
         if (changed) assertManualSale(venda)
-        return save(id, metadata, companies, database, actor, current, true)
+        throw new ConflictError(
+          "O título não pode ser vinculado a uma venda com faturamento próprio.",
+        )
       }
       assertManualSale(venda)
       if (effective.numero_parcela > effective.total_parcelas)

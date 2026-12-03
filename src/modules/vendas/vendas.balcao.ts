@@ -36,10 +36,12 @@ export async function opcoesBalcao(
   ctx: ContextoVenda,
   busca: string,
   financeiro: boolean,
+  buscaCliente: string,
+  produtoIds?: number[],
 ) {
   if (financeiro) await conferirAcessoRecebimento(prisma, ctx, false)
   const [catalogo, locais, categorias, contas, condicoes] = await Promise.all([
-    consultarOpcoes(ctx, busca),
+    consultarOpcoes(ctx, busca, buscaCliente, produtoIds),
     prisma.locais_estoque.findMany({
       where: { id_empresa: ctx.idEmpresa, status: "ATIVO" },
       select: { id: true, nome: true },
@@ -95,6 +97,7 @@ export async function disponibilidadeBalcao(
   variacao?: number,
 ) {
   return prisma.$transaction(async (tx) => {
+    await conferir(tx, ctx, [["ESTOQUE", "ler"]])
     const { row, grade, disponivel } = await posicao(
       tx,
       ctx,
@@ -405,6 +408,7 @@ export async function confirmarBalcao(
           status: "ENTREGUE",
           status_financeiro: statusFinanceiro,
           data_entrega: agora,
+          data_venda: agora,
           id_condicao_pagamento: financeiro.idCondicao,
           historico_status: {
             create: {
@@ -433,9 +437,54 @@ export async function confirmarBalcao(
     },
     {
       validar: async (tx) => {
-        await conferir(tx, ctx, [["FINANCEIRO", "criar"]])
+        await conferir(tx, ctx, [
+          ["FINANCEIRO", "criar"],
+          ["ESTOQUE", "ler"],
+          ["ESTOQUE", "editar"],
+        ])
         await conferirAcessoRecebimento(tx, ctx, input.pagamentos.length > 0)
       },
     },
+  )
+}
+
+export async function resolverTentativa(ctx: ContextoVenda, chave: string) {
+  return prisma.$transaction(
+    async (tx) => {
+      await tx.$queryRaw`SELECT id FROM empresas WHERE id = ${ctx.idEmpresa} FOR UPDATE`
+      await conferir(tx, ctx, [["VENDAS", "ler"]])
+      const anterior = await tx.operacao_erp.findUnique({
+        where: { id_empresa_chave: { id_empresa: ctx.idEmpresa, chave } },
+      })
+      if (anterior) {
+        if (
+          anterior.id_usuario !== ctx.idUsuario ||
+          ![
+            "RASCUNHO_BALCAO",
+            "CONFIRMAR_VENDA_BALCAO",
+            "ENCERRAR_TENTATIVA_BALCAO",
+          ].includes(anterior.tipo)
+        )
+          throw new ConflictError(
+            "A chave não pertence a uma tentativa recuperável nesta empresa.",
+          )
+        return { tipo: anterior.tipo, resultado: anterior.resultado }
+      }
+      // O mesmo bloqueio usado pela escrita serializa a desistência. Uma
+      // requisição em atraso encontra a chave encerrada e não cria outra venda.
+      const tipo = "ENCERRAR_TENTATIVA_BALCAO"
+      await tx.operacao_erp.create({
+        data: {
+          id_empresa: ctx.idEmpresa,
+          id_usuario: ctx.idUsuario,
+          chave,
+          tipo,
+          hash: "0".repeat(64),
+          resultado: { encerrada: true },
+        },
+      })
+      return { tipo, resultado: { encerrada: true } }
+    },
+    { isolationLevel: "Serializable" },
   )
 }

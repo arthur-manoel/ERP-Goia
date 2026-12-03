@@ -54,15 +54,21 @@ async function verificar(tx: Tx, ctx: Contexto, op: Operacao, id?: number) {
       a.administrador,
       "Somente proprietário ou administrador pode habilitar cargos para aprovação.",
     )
-  if (op === "decisao") return exigir(a.gerente)
+  if (op === "decisao" || op === "destinacoes") {
+    const row = await efeitos.buscar(tx, ctx, id!)
+    const gerente = row.id_venda ? a.gerenteVenda : a.gerente
+    return exigir(gerente && (op !== "destinacoes" || a.editarEstoque))
+  }
   if (op === "devolucoes") return exigir(a.editarEstoque)
-  if (op === "destinacoes") return exigir(a.editarEstoque && a.gerente)
+
   if (op === "reembolsos") return exigir(a.editarFinanceiro)
   if (op === "reavaliar")
-    return exigir(a.solicitar || a.solicitarVenda || a.gerente)
+    return exigir(
+      a.solicitar || a.solicitarVenda || a.gerente || a.gerenteVenda,
+    )
   if (op === "pedido") return exigir(a.solicitar)
   if (op === "venda") return exigir(a.solicitarVenda)
-  if (op === "previaVenda") return exigir(a.lerVenda || a.gerente)
+  if (op === "previaVenda") return exigir(a.lerVenda || a.gerenteVenda)
   if (op === "executar") {
     const row = await efeitos.buscar(tx, ctx, id!)
     exigir(row.id_venda ? a.solicitarVenda : a.solicitar)
@@ -184,7 +190,9 @@ export async function cancelamentosHandler(
             op === "pedido" ? id : undefined,
             op === "venda" ? id : undefined,
           )
-          if (op === "pedido")
+          if (op === "pedido") {
+            const a = lista.permissoes
+            exigir(a.lerPedido || a.gerente || a.estoque || a.financeiro)
             return {
               ...lista,
               pedido: await tx.pedido_cliente.findFirst({
@@ -200,6 +208,7 @@ export async function cancelamentosHandler(
                 },
               }),
             }
+          }
           return lista
         },
         { isolationLevel: "RepeatableRead", timeout: 60000 },

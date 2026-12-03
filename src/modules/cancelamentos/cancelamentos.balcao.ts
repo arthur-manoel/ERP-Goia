@@ -94,13 +94,19 @@ export async function prepararBalcao(
     )
 
   const rateio = ratearPedido(venda.valor_total, venda.item_venda)
-  const parcelas = await Promise.all(
-    venda.contas_receber.map(async (titulo) => ({
-      titulo,
-      atual: await recebidoValido(tx, titulo),
-    })),
+  const verificadas = await Promise.all(
+    venda.contas_receber.map(async (titulo) => {
+      try {
+        return { titulo, atual: await recebidoValido(tx, titulo) }
+      } catch (e) {
+        if (!(e instanceof ConflictError)) throw e
+        return null
+      }
+    }),
   )
+  const parcelas = verificadas.filter((p) => p !== null)
   const financeiroCompleto =
+    parcelas.length === venda.contas_receber.length &&
     venda.valor_total.gt(0) &&
     venda.contas_receber.length > 0 &&
     venda.contas_receber

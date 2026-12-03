@@ -102,11 +102,11 @@ export async function decidir(
   motivo: string,
 ) {
   const a = await acesso(tx, ctx)
+  const row = await buscar(tx, ctx, id)
   exigir(
-    a.gerente,
+    row.id_venda ? a.gerenteVenda : a.gerente,
     "A decisão exige autorização gerencial expressa na empresa ativa.",
   )
-  const row = await buscar(tx, ctx, id)
   if (decisao === "APROVADA" && row.id_solicitante === ctx.idUsuario)
     throw new HttpError(403, "Você não pode aprovar a própria solicitação.")
   if (
@@ -154,7 +154,7 @@ export async function reavaliar(
   motivo: string,
 ) {
   const a = await acesso(tx, ctx)
-  exigir(a.solicitar || a.solicitarVenda || a.gerente)
+  exigir(a.solicitar || a.solicitarVenda || a.gerente || a.gerenteVenda)
   const row = await buscar(tx, ctx, id)
   if (
     row.executado_em ||
@@ -166,7 +166,7 @@ export async function reavaliar(
       "Somente uma solicitação ainda não executada pode ser reavaliada.",
     )
   if (row.id_venda !== null) {
-    exigir(a.solicitarVenda || a.gerente)
+    exigir(a.solicitarVenda || a.gerenteVenda)
     const plano = row.plano_efeitos as unknown as {
       itens: { idItem: number; quantidade: string }[]
     }
@@ -433,7 +433,7 @@ export async function detalhe(tx: Tx, ctx: Contexto, id: number) {
     ultimaFalha: row.ultima_falha,
     plano: projetarEfeitos(plano, a),
     entregas,
-    permissoes: a,
+    permissoes: { ...a, gerente: row.id_venda ? a.gerenteVenda : a.gerente },
     devolucoes: linhas.map((l) => ({
       id: l.id,
       idMovimentoOriginal: l.id_movimento_saida,
@@ -545,7 +545,7 @@ export async function registrarFalhaEtapa(
     etapa === "reembolsos"
       ? a.editarFinanceiro
       : etapa === "destinacoes"
-        ? a.editarEstoque && a.gerente
+        ? a.editarEstoque && (row.id_venda ? a.gerenteVenda : a.gerente)
         : a.editarEstoque,
   )
   const row = await buscar(tx, ctx, id)

@@ -48,7 +48,9 @@ export async function distribuir(ctx: Contexto) {
           orderBy: [{ tentativas: "asc" }, { id: "asc" }],
           take: 25,
           include: {
-            pedido_cancelamento: { select: { id_solicitante: true } },
+            pedido_cancelamento: {
+              select: { id_solicitante: true, id_venda: true },
+            },
           },
         })
         const links = await tx.usuario_empresa.findMany({
@@ -67,7 +69,9 @@ export async function distribuir(ctx: Contexto) {
             const a = avaliarVinculo(link)
             const destino =
               e.destino === "GERENCIA"
-                ? a.gerente
+                ? e.pedido_cancelamento.id_venda === null
+                  ? a.gerente
+                  : a.gerenteVenda
                 : e.destino === "ESTOQUE"
                   ? a.estoque
                   : e.destino === "FINANCEIRO"
@@ -75,7 +79,14 @@ export async function distribuir(ctx: Contexto) {
                     : e.destino === "SOLICITANTE"
                       ? link.id_usuario === e.pedido_cancelamento.id_solicitante
                       : podeConsultar(a)
-            if (destino && podeConsultar(a)) {
+            const origemAutorizada =
+              a.gerente ||
+              a.financeiro ||
+              a.estoque ||
+              (e.pedido_cancelamento.id_venda === null
+                ? a.lerPedido
+                : a.lerVenda)
+            if (destino && origemAutorizada) {
               destinatarios++
               await tx.notificacao_interna.upsert({
                 where: {
@@ -164,7 +175,7 @@ async function filtroVisivel(tx: Tx, ctx: Contexto) {
   const a = await acesso(tx, ctx)
   exigir(podeConsultar(a))
   const destinos = ["TODOS"]
-  if (a.gerente) destinos.push("GERENCIA")
+
   if (a.financeiro) destinos.push("FINANCEIRO")
   if (a.estoque) destinos.push("ESTOQUE")
   return {
@@ -172,8 +183,34 @@ async function filtroVisivel(tx: Tx, ctx: Contexto) {
     id_usuario: ctx.idUsuario,
     notificacao_evento: {
       id_empresa: ctx.idEmpresa,
+      ...(!a.gerente && !a.financeiro && !a.estoque
+        ? {
+            pedido_cancelamento: {
+              OR: [
+                ...(a.lerPedido ? [{ id_pedido_cliente: { not: null } }] : []),
+                ...(a.lerVenda ? [{ id_venda: { not: null } }] : []),
+              ],
+            },
+          }
+        : {}),
       OR: [
         { destino: { in: destinos } },
+        ...(a.gerente
+          ? [
+              {
+                destino: "GERENCIA",
+                pedido_cancelamento: { id_pedido_cliente: { not: null } },
+              },
+            ]
+          : []),
+        ...(a.gerenteVenda
+          ? [
+              {
+                destino: "GERENCIA",
+                pedido_cancelamento: { id_venda: { not: null } },
+              },
+            ]
+          : []),
         {
           destino: "SOLICITANTE",
           pedido_cancelamento: { id_solicitante: ctx.idUsuario },

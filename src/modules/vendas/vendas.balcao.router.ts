@@ -11,6 +11,7 @@ import { idVendaSchema } from "./vendas.schema"
 import { confirmarBalcaoSchema } from "./vendas.balcao.schema"
 import {
   confirmarBalcao,
+  resolverTentativa,
   disponibilidadeBalcao,
   opcoesBalcao,
 } from "./vendas.balcao"
@@ -57,8 +58,22 @@ export function opcoesBalcaoHandler(request: Request) {
     if (ctx instanceof Response) return ctx
     const params = new URL(request.url).searchParams
     const busca = validar(z.string().trim().max(100), params.get("busca") ?? "")
+    const buscaCliente = validar(
+      z.string().trim().max(100),
+      params.get("cliente") ?? "",
+    )
+    const produtos = params.getAll("produto")
+    const ids = produtos.length
+      ? validar(z.array(idVendaSchema).max(100), produtos)
+      : undefined
     return responder(
-      await opcoesBalcao(ctx, busca, params.get("financeiro") === "1"),
+      await opcoesBalcao(
+        ctx,
+        busca,
+        params.get("financeiro") === "1",
+        buscaCliente,
+        ids,
+      ),
     )
   })
 }
@@ -100,5 +115,22 @@ export function confirmarBalcaoHandler(
     const input = validar(confirmarBalcaoSchema, await lerJson(request))
     const resultado = await confirmarBalcao(ctx, id, chave, input)
     return responder(resultado.dados)
+  })
+}
+
+export function resolverTentativaHandler(request: Request) {
+  return tratar(async () => {
+    const ctx = await autorizarVenda(request, "ler")
+    if (ctx instanceof Response) return ctx
+    enforceRateLimit(
+      request,
+      { scope: "vendas:tentativa", limit: 20, windowMs: 60000 },
+      String(ctx.idUsuario),
+    )
+    const { chave } = validar(
+      z.strictObject({ chave: chaveRecebimento }),
+      await lerJson(request),
+    )
+    return responder(await resolverTentativa(ctx, chave))
   })
 }
