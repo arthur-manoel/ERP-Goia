@@ -1,7 +1,7 @@
 "use client"
 
 import Link from "next/link"
-import { useEffect, useRef, useState, type ReactNode } from "react"
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { useAutenticacao } from "@/features/autenticacao/provedor-autenticacao"
@@ -276,11 +276,14 @@ function VendasLoja({
   const [revisao, atualizar] = useState(0)
   const rodando = useRef(false)
 
-  const consultar = useRef<Requisitar>((url, init) => {
-    const headers = new Headers(init?.headers)
-    headers.set("X-Empresa-Id", String(empresa))
-    return requisitar(url, { ...init, headers })
-  }).current
+  const consultar = useCallback<Requisitar>(
+    (url, init) => {
+      const headers = new Headers(init?.headers)
+      headers.set("X-Empresa-Id", String(empresa))
+      return requisitar(url, { ...init, headers })
+    },
+    [empresa, requisitar],
+  )
 
   useEffect(() => {
     const c = new AbortController()
