@@ -71,7 +71,8 @@ function isClosedSale(
   return (
     (venda.canal_venda === "BALCAO" &&
       venda.id_pedido_cliente === null &&
-      ((venda.status === "ENTREGUE" && venda.data_entrega !== null) ||
+      (((venda.status === "ENTREGUE" || venda.status === "CANCELADA") &&
+        venda.data_entrega !== null) ||
         (venda.status === "RASCUNHO" && venda.numero.startsWith("PDV-")))) ||
     venda._count.pedido_cliente_fechamento > 0 ||
     (venda.pedido_cliente?._count.pedido_cliente_fechamento ?? 0) > 0 ||
