@@ -2441,9 +2441,9 @@ model pedido_cancelamento {
   pedido_ativo                                                                   Int?
   notificacao_evento                                                             notificacao_evento[]
   usuario_empresa_pedido_cancelamento_id_decisor_id_empresaTousuario_empresa     usuario_empresa?            @relation("pedido_cancelamento_id_decisor_id_empresaTousuario_empresa", fields: [id_decisor, id_empresa], references: [id_usuario, id_empresa], onUpdate: Restrict, map: "fk_cancelamento_decisor")
-  pedido_cliente_entrega                                                         pedido_cliente_entrega?     @relation(fields: [id_entrega, id_pedido_cliente], references: [id, id_pedido_cliente], onUpdate: Restrict, map: "fk_cancelamento_entrega")
+  pedido_cliente_entrega                                                         pedido_cliente_entrega?     @relation(fields: [id_entrega, id_pedido_cliente], references: [id, id_pedido_cliente], onDelete: Restrict, onUpdate: Restrict, map: "fk_cancelamento_entrega")
   pedido_cliente_fechamento                                                      pedido_cliente_fechamento?  @relation(fields: [id_fechamento_referencia, id_empresa, id_pedido_cliente], references: [id, id_empresa, id_pedido_cliente], onUpdate: Restrict, map: "fk_cancelamento_fechamento")
-  pedido_cliente                                                                 pedido_cliente?             @relation(fields: [id_pedido_cliente, id_empresa], references: [id, id_empresa], onUpdate: Restrict, map: "fk_cancelamento_pedido")
+  pedido_cliente                                                                 pedido_cliente?             @relation(fields: [id_pedido_cliente, id_empresa], references: [id, id_empresa], onDelete: Restrict, onUpdate: Restrict, map: "fk_cancelamento_pedido")
   usuario_empresa_pedido_cancelamento_id_solicitante_id_empresaTousuario_empresa usuario_empresa             @relation("pedido_cancelamento_id_solicitante_id_empresaTousuario_empresa", fields: [id_solicitante, id_empresa], references: [id_usuario, id_empresa], onUpdate: Restrict, map: "fk_cancelamento_solicitante")
   pedido_credito_receber                                                         pedido_credito_receber[]
   pedido_entrega_estorno                                                         pedido_entrega_estorno[]
@@ -2514,7 +2514,7 @@ model pedido_devolucao_linha {
   pedido_cancelamento          pedido_cancelamento?           @relation(fields: [id_cancelamento_venda, id_empresa], references: [id, id_empresa], onDelete: Restrict, onUpdate: Restrict, map: "fk_devolucao_cancelamento_venda")
   id_movimento_saida           Int
   quantidade_prevista          Decimal                        @db.Decimal(15, 3)
-  pedido_entrega_estorno       pedido_entrega_estorno?        @relation(fields: [id_entrega_estorno, id_empresa], references: [id, id_empresa], onUpdate: Restrict, map: "fk_devolucao_estorno")
+  pedido_entrega_estorno       pedido_entrega_estorno?        @relation(fields: [id_entrega_estorno, id_empresa], references: [id, id_empresa], onDelete: Restrict, onUpdate: Restrict, map: "fk_devolucao_estorno")
   movimentacao_estoque         movimentacao_estoque           @relation(fields: [id_movimento_saida, id_empresa], references: [id, id_empresa], onUpdate: Restrict, map: "fk_devolucao_movimento")
   pedido_devolucao_recebimento pedido_devolucao_recebimento[]
 
