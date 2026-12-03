@@ -80,7 +80,7 @@ export async function distribuir(ctx: Contexto) {
                       ? link.id_usuario === e.pedido_cancelamento.id_solicitante
                       : podeConsultar(a)
             const origemAutorizada =
-              a.gerente ||
+              a.administrador ||
               a.financeiro ||
               a.estoque ||
               (e.pedido_cancelamento.id_venda === null
@@ -183,7 +183,7 @@ async function filtroVisivel(tx: Tx, ctx: Contexto) {
     id_usuario: ctx.idUsuario,
     notificacao_evento: {
       id_empresa: ctx.idEmpresa,
-      ...(!a.gerente && !a.financeiro && !a.estoque
+      ...(!a.administrador && !a.financeiro && !a.estoque
         ? {
             pedido_cancelamento: {
               OR: [

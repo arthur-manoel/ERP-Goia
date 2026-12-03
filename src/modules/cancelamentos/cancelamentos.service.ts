@@ -303,7 +303,7 @@ export async function listar(
     id_empresa: ctx.idEmpresa,
     ...(idPedido ? { id_pedido_cliente: idPedido } : {}),
     ...(idVenda ? { id_venda: idVenda } : {}),
-    ...(!a.gerente && !a.estoque && !a.financeiro
+    ...(!a.administrador && !a.estoque && !a.financeiro
       ? {
           OR: [
             ...(a.lerPedido ? [{ id_pedido_cliente: { not: null } }] : []),
@@ -347,7 +347,7 @@ export async function detalhe(tx: Tx, ctx: Contexto, id: number) {
   const a = await acesso(tx, ctx)
   exigir(podeConsultar(a))
   const row = await buscar(tx, ctx, id)
-  if (!a.gerente && !a.estoque && !a.financeiro)
+  if (!a.administrador && !a.estoque && !a.financeiro)
     exigir(row.id_venda ? a.lerVenda : a.lerPedido)
   const pedido = row.id_venda
     ? await tx.venda.findFirstOrThrow({
@@ -540,6 +540,7 @@ export async function registrarFalhaEtapa(
   etapa: string,
   chave: string,
 ) {
+  const row = await buscar(tx, ctx, id)
   const a = await acesso(tx, ctx)
   exigir(
     etapa === "reembolsos"
@@ -548,7 +549,6 @@ export async function registrarFalhaEtapa(
         ? a.editarEstoque && (row.id_venda ? a.gerenteVenda : a.gerente)
         : a.editarEstoque,
   )
-  const row = await buscar(tx, ctx, id)
   if (!row.executado_em || row.status !== "EXECUTADA_PENDENCIAS") return
   const depois = await tx.pedido_cancelamento.update({
     where: { id },
