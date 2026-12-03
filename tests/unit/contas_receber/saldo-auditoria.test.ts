@@ -101,6 +101,7 @@ it.each([
     expect((await resposta.json()).data.saldo).toBe(saldo)
     expect(db.contas_receber.update.mock.calls[0][0].data).toEqual({
       descricao: "Descrição corrigida",
+      data_atualizacao: expect.any(Date),
     })
     expect(db.pagamentos_receber.aggregate).not.toHaveBeenCalled()
   },
