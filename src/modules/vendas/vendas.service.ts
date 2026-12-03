@@ -1,7 +1,11 @@
 import "server-only"
 import { randomUUID } from "node:crypto"
 import { Prisma } from "@/generated/prisma/client"
+import { HttpError } from "@/lib/api/errors"
 import { prisma } from "@/lib/prisma"
+import { disputaPersistencia } from "@/lib/prisma-concorrencia"
+import { bloquearProdutoEstoque } from "@/modules/estoque/estoque.livro"
+import { movimentarNaTransacao } from "@/modules/movimentacoes-estoque/movimentacoes-estoque.repository"
 import type { ContextoVenda } from "./vendas.authorization"
 import { VendaError } from "./vendas.error"
 import type { CriarVenda, EditarVenda, ListarVenda } from "./vendas.schema"
@@ -16,6 +20,7 @@ const include = {
         select: {
           nome: true,
           codigo: true,
+          controla_estoque: true,
           produto_variacoes: {
             select: {
               id: true,
@@ -261,6 +266,181 @@ function valores(
   return { subtotal, desc, shipping, surcharge, total }
 }
 
+type VendaComItens = Prisma.vendaGetPayload<{ include: typeof include }>
+
+function variacaoDoItem(item: VendaComItens["item_venda"][number]) {
+  if (item.id_cor === null && item.id_tamanho === null) return undefined
+  return item.produtos.produto_variacoes.find(
+    (variacao) =>
+      variacao.id_empresa === item.id_empresa &&
+      variacao.id_cor === item.id_cor &&
+      variacao.id_tamanho === item.id_tamanho,
+  )?.id
+}
+
+async function bloquearProdutosDaVenda(
+  tx: Prisma.TransactionClient,
+  ctx: ContextoVenda,
+  idsProdutos: number[],
+) {
+  for (const idProduto of [...new Set(idsProdutos)].sort((a, b) => a - b))
+    await bloquearProdutoEstoque(tx, ctx, idProduto)
+}
+
+async function baixarEstoqueDaVenda(
+  tx: Prisma.TransactionClient,
+  ctx: ContextoVenda,
+  venda: VendaComItens,
+) {
+  const itens = venda.item_venda.filter(
+    (item) => item.produtos.controla_estoque,
+  )
+  await bloquearProdutosDaVenda(
+    tx,
+    ctx,
+    itens.map((item) => item.id_produto),
+  )
+
+  for (const item of itens) {
+    const idVariacao = variacaoDoItem(item)
+    const posicoes = await tx.estoque.findMany({
+      where: {
+        id_empresa: ctx.idEmpresa,
+        id_produto: item.id_produto,
+        locais_estoque: { status: "ATIVO" },
+        setores: { status: "ATIVO" },
+      },
+      include: { estoque_variacao: true },
+      orderBy: [{ id_local_estoque: "asc" }, { id: "asc" }],
+    })
+
+    let restante = item.quantidade
+    for (const posicao of posicoes) {
+      const variacoes = posicao.estoque_variacao
+      let disponivel = posicao.quantidade.minus(posicao.quantidade_reservada)
+      if (idVariacao !== undefined) {
+        const variacao = variacoes.find(
+          (linha) => linha.id_variacao === idVariacao,
+        )
+        disponivel = variacao
+          ? variacao.quantidade.minus(variacao.quantidade_reservada)
+          : new Prisma.Decimal(0)
+      } else if (variacoes.length) {
+        const quantidadeEmVariacoes = variacoes.reduce(
+          (soma, linha) => soma.plus(linha.quantidade),
+          new Prisma.Decimal(0),
+        )
+        const reservadoEmVariacoes = variacoes.reduce(
+          (soma, linha) => soma.plus(linha.quantidade_reservada),
+          new Prisma.Decimal(0),
+        )
+        disponivel = disponivel.minus(
+          quantidadeEmVariacoes.minus(reservadoEmVariacoes),
+        )
+      }
+      if (disponivel.isNegative()) disponivel = new Prisma.Decimal(0)
+      if (disponivel.isZero()) continue
+
+      const quantidade = disponivel.lt(restante) ? disponivel : restante
+      try {
+        await movimentarNaTransacao(
+          tx,
+          ctx,
+          {
+            idProduto: item.id_produto,
+            idLocalEstoque: posicao.id_local_estoque,
+            idSetor: posicao.id_setor,
+            ...(idVariacao !== undefined ? { idVariacao } : {}),
+            quantidade: quantidade.toFixed(3),
+            observacao: `Venda ${venda.numero} confirmada no PDV`,
+          },
+          "saida",
+          {
+            tipo: "SAIDA_VENDA",
+            nome: "PDV",
+            id: venda.id,
+            chave: `pdv:${venda.id}:item:${item.id}:local:${posicao.id_local_estoque}:variacao:${idVariacao ?? 0}`,
+            valorTotal: quantidade.mul(item.valor_unitario).toDecimalPlaces(2),
+          },
+        )
+      } catch (error) {
+        if (error instanceof HttpError)
+          throw new VendaError(error.status as 400 | 404 | 409, error.message)
+        throw error
+      }
+      restante = restante.minus(quantidade)
+      if (restante.isZero()) break
+    }
+
+    if (restante.gt(0))
+      throw new VendaError(
+        409,
+        `Estoque insuficiente para ${item.produtos.nome}. Confira o saldo disponível e as reservas.`,
+      )
+  }
+}
+
+async function estornarEstoqueDaVenda(
+  tx: Prisma.TransactionClient,
+  ctx: ContextoVenda,
+  venda: VendaComItens,
+) {
+  const saidas = await tx.movimentacao_estoque.findMany({
+    where: {
+      id_empresa: ctx.idEmpresa,
+      origem_tipo: "PDV",
+      origem_id: venda.id,
+      tipo: "SAIDA_VENDA",
+    },
+    orderBy: [
+      { id_produto: "asc" },
+      { id_local_estoque: "asc" },
+      { id: "asc" },
+    ],
+  })
+  await bloquearProdutosDaVenda(
+    tx,
+    ctx,
+    saidas.map((saida) => saida.id_produto),
+  )
+
+  for (const saida of saidas) {
+    if (saida.id_local_estoque === null || saida.id_setor === null)
+      throw new VendaError(
+        409,
+        "Não foi possível identificar a posição original desta saída de estoque.",
+      )
+    try {
+      await movimentarNaTransacao(
+        tx,
+        ctx,
+        {
+          idProduto: saida.id_produto,
+          idLocalEstoque: saida.id_local_estoque,
+          idSetor: saida.id_setor,
+          ...(saida.id_variacao !== null
+            ? { idVariacao: saida.id_variacao }
+            : {}),
+          quantidade: saida.quantidade.toFixed(3),
+          observacao: `Estorno da venda ${venda.numero} cancelada no PDV`,
+        },
+        "entrada",
+        {
+          tipo: "AJUSTE_ENTRADA",
+          nome: "PDV_CANCELAMENTO",
+          id: venda.id,
+          chave: `pdv-cancelamento:${venda.id}:movimento:${saida.id}`,
+          valorTotal: saida.valor_total,
+        },
+      )
+    } catch (error) {
+      if (error instanceof HttpError)
+        throw new VendaError(error.status as 400 | 404 | 409, error.message)
+      throw error
+    }
+  }
+}
+
 export async function listarVendas(ctx: ContextoVenda, filtros: ListarVenda) {
   const vendas = await prisma.venda.findMany({
     where: {
@@ -341,100 +521,119 @@ export async function editarVenda(
   id: number,
   input: EditarVenda,
 ) {
-  return prisma.$transaction(
-    async (tx) => {
-      const atual = await buscar(tx, ctx, id)
-      await validarEditavel(tx, atual)
-      if (
-        atual.status !== "RASCUNHO" &&
-        (input.status !== "CANCELADA" || Object.keys(input).length !== 1)
-      )
-        throw new VendaError(
-          409,
-          "Vendas concluídas só podem ser canceladas por esta tela.",
-        )
-      const idCliente =
-        input.idCliente === undefined ? atual.id_cliente : input.idCliente
-      await validarVinculos(tx, ctx, idCliente, null)
-
-      if (input.status !== undefined) {
+  try {
+    return await prisma.$transaction(
+      async (tx) => {
+        const atual = await buscar(tx, ctx, id)
+        await validarEditavel(tx, atual)
         if (
-          atual.status === "CANCELADA" ||
-          (atual.status !== "RASCUNHO" && input.status !== "CANCELADA")
+          atual.status !== "RASCUNHO" &&
+          (input.status !== "CANCELADA" || Object.keys(input).length !== 1)
         )
-          throw new VendaError(409, "Transição de status não permitida.")
-        if (input.status === "CONFIRMADA" && atual.item_venda.length === 0)
           throw new VendaError(
             409,
-            "Inclua ao menos um item antes de concluir a venda.",
+            "Vendas concluídas só podem ser canceladas por esta tela.",
           )
-      }
+        const idCliente =
+          input.idCliente === undefined ? atual.id_cliente : input.idCliente
+        await validarVinculos(tx, ctx, idCliente, null)
 
-      const itens = input.itens
-        ? await carregarItens(tx, ctx, input.itens)
-        : atual.item_venda.map((item) => ({
-            id_produto: item.id_produto,
-            id_cor: item.id_cor,
-            id_tamanho: item.id_tamanho,
-            quantidade: item.quantidade,
-            valor_unitario: item.valor_unitario,
-            valor_total: item.valor_total,
-          }))
-      const desconto = input.desconto ?? atual.valor_desconto.toFixed(2)
-      const frete = input.frete ?? atual.valor_frete.toFixed(2)
-      const acrescimo = input.acrescimo ?? atual.valor_acrescimo.toFixed(2)
-      const montantes = valores(itens, desconto, frete, acrescimo)
-      if (input.itens)
-        await tx.item_venda.deleteMany({
-          where: { id_empresa: ctx.idEmpresa, id_venda: id },
-        })
-      const status = input.status ?? atual.status
-      const venda = await tx.venda.update({
-        where: { id_empresa_id: { id_empresa: ctx.idEmpresa, id } },
-        data: {
-          id_cliente: idCliente,
-          id_pedido_cliente:
-            input.status === "CANCELADA" ? null : atual.id_pedido_cliente,
-          valor_subtotal: montantes.subtotal,
-          valor_desconto: montantes.desc,
-          valor_frete: montantes.shipping,
-          valor_acrescimo: montantes.surcharge,
-          valor_total: montantes.total,
-          status,
-          ...(input.status === "CANCELADA"
-            ? { status_financeiro: "CANCELADA" as const }
-            : {}),
-          ...(input.status && input.status !== atual.status
-            ? {
-                historico_status: {
-                  create: {
-                    id_usuario_empresa: ctx.idUsuarioEmpresa,
-                    status_anterior: atual.status,
-                    status_novo: input.status,
-                    observacao:
-                      input.status === "CANCELADA"
-                        ? "Cancelada pelo PDV."
-                        : "Concluída pelo PDV.",
+        if (input.status !== undefined) {
+          if (
+            atual.status === "CANCELADA" ||
+            (atual.status !== "RASCUNHO" && input.status !== "CANCELADA")
+          )
+            throw new VendaError(409, "Transição de status não permitida.")
+          if (input.status === "CONFIRMADA" && atual.item_venda.length === 0)
+            throw new VendaError(
+              409,
+              "Inclua ao menos um item antes de concluir a venda.",
+            )
+        }
+
+        const itens = input.itens
+          ? await carregarItens(tx, ctx, input.itens)
+          : atual.item_venda.map((item) => ({
+              id_produto: item.id_produto,
+              id_cor: item.id_cor,
+              id_tamanho: item.id_tamanho,
+              quantidade: item.quantidade,
+              valor_unitario: item.valor_unitario,
+              valor_total: item.valor_total,
+            }))
+        const desconto = input.desconto ?? atual.valor_desconto.toFixed(2)
+        const frete = input.frete ?? atual.valor_frete.toFixed(2)
+        const acrescimo = input.acrescimo ?? atual.valor_acrescimo.toFixed(2)
+        const montantes = valores(itens, desconto, frete, acrescimo)
+        if (input.itens)
+          await tx.item_venda.deleteMany({
+            where: { id_empresa: ctx.idEmpresa, id_venda: id },
+          })
+        const status = input.status ?? atual.status
+        const venda = await tx.venda.update({
+          where: { id_empresa_id: { id_empresa: ctx.idEmpresa, id } },
+          data: {
+            id_cliente: idCliente,
+            id_pedido_cliente:
+              input.status === "CANCELADA" ? null : atual.id_pedido_cliente,
+            valor_subtotal: montantes.subtotal,
+            valor_desconto: montantes.desc,
+            valor_frete: montantes.shipping,
+            valor_acrescimo: montantes.surcharge,
+            valor_total: montantes.total,
+            status,
+            ...(input.status === "CANCELADA"
+              ? { status_financeiro: "CANCELADA" as const }
+              : {}),
+            ...(input.status && input.status !== atual.status
+              ? {
+                  historico_status: {
+                    create: {
+                      id_usuario_empresa: ctx.idUsuarioEmpresa,
+                      status_anterior: atual.status,
+                      status_novo: input.status,
+                      observacao:
+                        input.status === "CANCELADA"
+                          ? "Cancelada pelo PDV."
+                          : "Concluída pelo PDV.",
+                    },
                   },
-                },
-              }
-            : {}),
-          ...(input.itens
-            ? {
-                item_venda: {
-                  create: itens,
-                },
-              }
-            : {}),
-        },
-        include,
-      })
-      return serializar(
-        venda as Prisma.vendaGetPayload<{ include: typeof include }>,
+                }
+              : {}),
+            ...(input.itens
+              ? {
+                  item_venda: {
+                    create: itens,
+                  },
+                }
+              : {}),
+          },
+          include,
+        })
+        if (atual.status === "RASCUNHO" && status === "CONFIRMADA")
+          await baixarEstoqueDaVenda(tx, ctx, venda)
+        if (atual.status === "CONFIRMADA" && status === "CANCELADA")
+          await estornarEstoqueDaVenda(tx, ctx, venda)
+        return serializar(
+          venda as Prisma.vendaGetPayload<{ include: typeof include }>,
+        )
+      },
+      { isolationLevel: "Serializable", timeout: 15000 },
+    )
+  } catch (error) {
+    if (error instanceof HttpError)
+      throw new VendaError(error.status as 400 | 404 | 409, error.message)
+    if (
+      disputaPersistencia(error) ||
+      (error instanceof Prisma.PrismaClientKnownRequestError &&
+        ["P2003", "P2025", "P2028"].includes(error.code))
+    )
+      throw new VendaError(
+        409,
+        "Conflito ao atualizar a venda ou o estoque. Atualize os dados e tente novamente.",
       )
-    },
-    { isolationLevel: "Serializable", timeout: 15000 },
-  )
+    throw error
+  }
 }
 
 export async function excluirVenda(ctx: ContextoVenda, id: number) {
