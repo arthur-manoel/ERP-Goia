@@ -25,6 +25,9 @@ isoladamente, não constitui essa exceção.
 Empresa **S**: `X-Empresa-Id` seleciona um vínculo ativo; com vários vínculos,
 omitir o header retorna 400. Consultas e gravações filtram a empresa selecionada.
 
+Nas rotas de variações e fornecedores do produto, **S obrigatório** indica que
+o cabeçalho `X-Empresa-Id` é exigido mesmo com um único vínculo.
+
 Empresa **C**: catálogos/financeiro consultam somente as empresas autorizadas
 para o recurso e a flag; header, quando enviado, restringe esse conjunto.
 Corpo/filtro de empresa não autorizada retorna 403; ID inacessível retorna 404.
@@ -50,6 +53,10 @@ novos recursos. As suítes próprias indicadas cobrem operações e regras adici
 | `/produtos`, `/produtos/{id}` | GET | PRODUTOS / L | C | A | I, M, B, unit/catalogos |
 | `/produtos` | POST | PRODUTOS / C | C | A | I, unit/catalogos |
 | `/produtos/{id}` | PUT, PATCH; DELETE | PRODUTOS / E; X | C | A | I, unit/catalogos |
+| `/produtos/{id}/variacoes` | GET; POST | PRODUTOS / L; C | S obrigatório | A | produto-configuracao.integration.test.mjs |
+| `/produtos/{id}/variacoes/{idVariacao}` | PATCH | PRODUTOS / E (+ X em inativação) | S obrigatório | A | produto-configuracao.integration.test.mjs |
+| `/produtos/{id}/fornecedores`, `/produtos/{id}/fornecedores/opcoes`, `/produtos/{id}/fornecedores/{idVinculo}` | GET | PRODUTOS / L | S obrigatório | A | produto-configuracao.integration.test.mjs |
+| `/produtos/{id}/fornecedores`, `/produtos/{id}/fornecedores/{idVinculo}` | POST; PATCH | PRODUTOS / C (+ E para trocar o principal); E (+ X em inativação) | S obrigatório | A | produto-configuracao.integration.test.mjs |
 | `/cores`, `/cores/{id}` | GET | CORES / L | C | A | I, M, B, unit/catalogos |
 | `/cores` | POST | CORES / C | C | A | I, unit/catalogos |
 | `/cores/{id}` | PUT, PATCH; DELETE | CORES / E; X | C | A | I, unit/catalogos |
@@ -77,6 +84,8 @@ novos recursos. As suítes próprias indicadas cobrem operações e regras adici
 | `/pedidos/{id}/itens/{idItem}` | PATCH; DELETE | PEDIDOS / E; E **e** X | S | A | I, unit/pedidos |
 | `/pedidos/{id}/fechar` | POST, fechamento comercial | PEDIDOS / E | S | A | I, unit/pedido-recebiveis |
 | `/pedidos/{id}/conta-a-receber` | GET | FINANCEIRO / L | S | A | I, unit/pedido-recebiveis |
+| `/financeiro/lancamentos`, `/financeiro/lancamentos/{id}`, `/financeiro/lancamentos/opcoes` | GET do livro, detalhe e opções | FINANCEIRO / L | S | A | I |
+| `/financeiro/lancamentos` | POST de lançamento manual | FINANCEIRO / L **e** C | S | A | I |
 | `/contas_receber`, `/contas_pagar`, `/despesas`, e respectivos `/{id}` | GET | FINANCEIRO / L | C | A | I, unit/contas_receber, unit/contas_pagar, unit/despesas |
 | `/contas_receber`, `/contas_pagar`, `/despesas` | POST | FINANCEIRO / C | C | A | I, suítes acima |
 | `/contas_receber/{id}`, `/contas_pagar/{id}`, `/despesas/{id}` | PUT, PATCH; DELETE | FINANCEIRO / E; X | C | A | I, suítes acima, unit/financeiro |
@@ -93,8 +102,11 @@ novos recursos. As suítes próprias indicadas cobrem operações e regras adici
 | `/estoque`, `/estoque/{id}` | GET | ESTOQUE / L | S | A | I, unit/estoque |
 | `/estoque` | POST, vínculo com saldo inicial zero | ESTOQUE / C | S | A | I, unit/estoque |
 | `/estoque/saldo` | GET de saldo físico/reservado/disponível | ESTOQUE / L | S | A | I, unit/movimentacoes-estoque (develop a5d3b72) |
+| `/estoque/kardex` | GET do histórico físico e saldo comprovado por posição | ESTOQUE / L | S | A | I, kardex.integration.test.mjs |
 | `/estoque/entradas`, `/estoque/saidas` | POST de movimentação | ESTOQUE / L **e** C | S | A | I, unit/movimentacoes-estoque (develop a5d3b72) |
 | `/estoque/ajustes` | POST de ajuste | ESTOQUE / L **e** E | S | A | I, unit/movimentacoes-estoque (develop a5d3b72) |
+| `/estoque/movimentacoes`, `/estoque/movimentacoes/catalogo` | GET de histórico e catálogo reais | ESTOQUE / L | S | A | I, telas-estoque.integration.test.mjs |
+| `/estoque/movimentacoes/exportar`, `/estoque/kardex/exportar` | GET de CSV/PDF filtrado | RELATORIOS / L **e** ESTOQUE / L | S | A | I, telas-estoque.integration.test.mjs |
 | `/estoque/movimentacoes/opcoes` | GET de opções demonstrativas autenticadas | ESTOQUE / L | S | A | I, unit/movimentacao/opcoes |
 | `/estoque-minimo` | GET; PUT de configuração | ESTOQUE / L; E | S | A | I, unit/estoque, estoque-minimo.integration.test.mjs |
 | `/estoque-minimo/empresas` | GET de vínculos autorizados para estoque | ESTOQUE / L por vínculo retornado | Cada vínculo | A | I, unit/estoque |

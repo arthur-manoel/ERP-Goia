@@ -446,6 +446,19 @@ export async function listarVendas(ctx: ContextoVenda, filtros: ListarVenda) {
     where: {
       id_empresa: ctx.idEmpresa,
       ...(filtros.status ? { status: filtros.status } : {}),
+      ...(filtros.de || filtros.ate
+        ? {
+            data_venda: {
+              // Dias no horário de Brasília (UTC-3, sem horário de verão).
+              ...(filtros.de
+                ? { gte: new Date(`${filtros.de}T00:00:00-03:00`) }
+                : {}),
+              ...(filtros.ate
+                ? { lte: new Date(`${filtros.ate}T23:59:59.999-03:00`) }
+                : {}),
+            },
+          }
+        : {}),
       ...(filtros.busca
         ? {
             OR: [
@@ -470,6 +483,7 @@ export async function consultarVenda(ctx: ContextoVenda, id: number) {
 export async function criarVenda(ctx: ContextoVenda, input: CriarVenda) {
   return prisma.$transaction(
     async (tx) => {
+      await tx.$queryRaw`SELECT id FROM empresas WHERE id = ${ctx.idEmpresa} FOR UPDATE`
       await validarVinculos(tx, ctx, input.idCliente, null)
       const itens = await carregarItens(tx, ctx, input.itens)
       const montantes = valores(
@@ -526,6 +540,24 @@ export async function editarVenda(
       async (tx) => {
         const atual = await buscar(tx, ctx, id)
         await validarEditavel(tx, atual)
+  return prisma.$transaction(
+    async (tx) => {
+      await tx.$queryRaw`SELECT id FROM empresas WHERE id = ${ctx.idEmpresa} FOR UPDATE`
+      const atual = await buscar(tx, ctx, id)
+      await validarEditavel(tx, atual)
+      if (
+        atual.status !== "RASCUNHO" &&
+        (input.status !== "CANCELADA" || Object.keys(input).length !== 1)
+      )
+        throw new VendaError(
+          409,
+          "Vendas concluídas só podem ser canceladas por esta tela.",
+        )
+      const idCliente =
+        input.idCliente === undefined ? atual.id_cliente : input.idCliente
+      await validarVinculos(tx, ctx, idCliente, null)
+
+      if (input.status !== undefined) {
         if (
           atual.status !== "RASCUNHO" &&
           (input.status !== "CANCELADA" || Object.keys(input).length !== 1)

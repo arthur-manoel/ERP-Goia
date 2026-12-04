@@ -1,6 +1,6 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { randomUUID } from "node:crypto"
+import { createHash, randomUUID } from "node:crypto"
 import { ambienteRecebiveis } from "./helpers/integracao-recebiveis.mjs"
 
 test("Três cards HTTP reais: reserva, produção, transferência, entrega, fechamento e recebimento", async (t) => {
@@ -30,6 +30,13 @@ test("Três cards HTTP reais: reserva, produção, transferência, entrega, fech
   }).format(new Date())
   const produto = a.produtos[1]
   const [m, g] = a.variacoes
+  async function kardex(filtros = {}) {
+    const resposta = await a.chamar(
+      `/api/estoque/kardex?${new URLSearchParams(filtros)}`,
+    )
+    assert.equal(resposta.status, 200, JSON.stringify(resposta.body))
+    return resposta.body
+  }
   const entrada = (
     idProduto,
     idLocalEstoque,
@@ -129,7 +136,12 @@ test("Três cards HTTP reais: reserva, produção, transferência, entrega, fech
         id_cargo: cargo.id,
       },
     })
-    for (const nome of ["Tecidos", "Produtos prontos da fábrica", "Loja"])
+    for (const nome of [
+      "Tecidos",
+      "Produtos prontos da fábrica",
+      "Loja",
+      "Loja de conferência",
+    ])
       locais.push(
         await prisma.locais_estoque.create({
           data: { id_empresa: empresa, nome },
@@ -142,6 +154,7 @@ test("Três cards HTTP reais: reserva, produção, transferência, entrega, fech
       "Costura",
       "Aprontamento",
       "Loja",
+      "Conferência da loja",
     ])
       setores.push(
         await prisma.setores.create({
@@ -175,7 +188,7 @@ test("Três cards HTTP reais: reserva, produção, transferência, entrega, fech
         status: "ATIVA",
         data_vigencia: new Date("2026-01-01"),
         ficha_tecnica_item: {
-          create: { id_produto_componente: tecido.id, quantidade: "2.000" },
+          create: { id_produto_componente: tecido.id, quantidade: "0.600" },
         },
       },
     })
@@ -193,9 +206,51 @@ test("Três cards HTTP reais: reserva, produção, transferência, entrega, fech
     await prisma.produto_fluxo.create({
       data: { id_empresa: empresa, id_produto: produto, id_fluxo: fluxo.id },
     })
-    await entrada(tecido.id, locais[0].id, setores[0].id, "10.000")
+    const fornecedor = await prisma.fornecedores.create({
+      data: { id_empresa: empresa, razao_social: "Fornecedor do tecido" },
+    })
+    const { compra } = await post("/api/compras/compras", {
+      idFornecedor: fornecedor.id,
+      idLocalEstoque: locais[0].id,
+      itens: [
+        { idProduto: tecido.id, quantidade: "10.000", valorUnitario: "2.00" },
+      ],
+    })
+    await post(
+      `/api/compras/compras/${compra.id}/receber`,
+      { idSetorDestino: setores[0].id },
+      randomUUID(),
+      200,
+    )
+    const livroCompra = await kardex({
+      idProduto: tecido.id,
+      idLocalEstoque: locais[0].id,
+      origemTipo: "COMPRA_RECEBIMENTO",
+      origemId: compra.id,
+    })
+    assert.deepEqual(
+      livroCompra.dados.map((r) => [
+        r.tipo,
+        r.quantidade,
+        r.origem,
+        r.observacao,
+      ]),
+      [
+        [
+          "ENTRADA_NF",
+          "10.000",
+          { tipo: "COMPRA_RECEBIMENTO", id: compra.id },
+          null,
+        ],
+      ],
+    )
+    assert.equal(livroCompra.resumo.saldos.fechamento, "10.000")
     await entrada(produto, locais[2].id, setores[5].id, "2.000", m.id)
     await entrada(produto, locais[2].id, setores[5].id, "100.000", g.id)
+    const livroAntesReserva = await kardex({
+      idProduto: produto,
+      idLocalEstoque: locais[2].id,
+    })
     const pedido = await a.pedido({
       status: null,
       entrega: false,
@@ -231,6 +286,10 @@ test("Três cards HTTP reais: reserva, produção, transferência, entrega, fech
       200,
     )
     assert.equal(await snapshot(), s1)
+    assert.deepEqual(
+      await kardex({ idProduto: produto, idLocalEstoque: locais[2].id }),
+      livroAntesReserva,
+    )
     let reserva = await prisma.reserva_estoque.findFirstOrThrow({
       where: { id_pedido_cliente_item: pedido.itens[0].id },
     })
@@ -256,99 +315,149 @@ test("Três cards HTTP reais: reserva, produção, transferência, entrega, fech
       "100 peças G não atendem falta de M",
     )
     assert.equal(await snapshot(), s1)
-    await t.test(
-      "card OP: abertura com previsão hoje, edição e início da primeira etapa",
-      async () => {
-        const criada = await post("/api/ordens-producao", {
-          idProduto: produto,
-          quantidade: "1.000",
-          tamanho: "UNICO",
-          prioridade: "NORMAL",
-          observacao: "Validação HTTP do card",
-          dataPrevisao: `${dia}T00:00:00.000Z`,
-        })
-        const id = criada.ordem.id
-        const listagem = await a.chamar(
-          `/api/ordens-producao?page=1&limit=25&busca=${encodeURIComponent(criada.ordem.numero)}`,
-        )
-        assert.equal(listagem.status, 200)
-        assert.equal(listagem.body.data.count, 1)
-        assert.equal(listagem.body.data.rows[0].id, id)
-        const editar = await a.chamar(`/api/ordens-producao/${id}`, "PATCH", {
-          statusEsperado: "PLANEJADA",
-          quantidade: "2.000",
-          tamanho: "UNICO",
-          prioridade: "ALTA",
-          observacao: "Edição persistida pelo card",
-        })
-        assert.equal(editar.status, 200, JSON.stringify(editar.body))
-        const detalhe = await a.chamar(`/api/ordens-producao/${id}`)
-        assert.equal(detalhe.status, 200)
-        assert.equal(
-          detalhe.body.ordem.observacao,
-          "Edição persistida pelo card",
-        )
-        assert.equal(detalhe.body.ordem.quantidade_planejada, "2")
-        const persistida = await prisma.ordem_producao.findUniqueOrThrow({
-          where: { id },
-        })
-        assert.equal(persistida.quantidade_planejada.toFixed(3), "2.000")
-        await post(
-          `/api/ordem_producao/${id}/regularizar`,
-          {
-            motivo: "Destino da fixture de previsão para hoje",
-            idLocal: locais[1].id,
-            variacoes: [
-              {
-                idItem: criada.ordem.ordem_producao_item[0].id,
-                idVariacao: m.id,
-              },
-            ],
+    const rotaOrdens = "/api/ordens-producao"
+    const opcoes = await a.chamar(`${rotaOrdens}/opcoes`)
+    assert.equal(opcoes.status, 200)
+    assert.ok(
+      opcoes.body.data.produtos.some(
+        (p) =>
+          p.id === produto && p.produto_variacoes.some((v) => v.id === m.id),
+      ),
+    )
+    assert.ok(opcoes.body.data.locais.some((l) => l.id === locais[1].id))
+    const abertura = {
+      idProduto: produto,
+      idVariacao: m.id,
+      idLocal: locais[1].id,
+      quantidade: "10.000",
+    }
+    const chaveAbertura = randomUUID()
+    const cabecalhoNumerico = await post("/api/ordem_producao", { numero: "1" })
+    op = (await post(rotaOrdens, abertura, chaveAbertura)).ordem
+    assert.equal(op.numero, "2")
+    assert.equal(
+      (await post(rotaOrdens, abertura, chaveAbertura, 200)).ordem.id,
+      op.id,
+    )
+    await post(
+      rotaOrdens,
+      { ...abertura, quantidade: "4.000" },
+      chaveAbertura,
+      409,
+    )
+    assert.equal(
+      await prisma.ordem_producao.count({ where: { id_empresa: empresa } }),
+      2,
+    )
+    const itemOP = op.ordem_producao_item[0]
+    const listar = (filtros = "", opcoes = {}) =>
+      a.chamar(rotaOrdens + "/resumo" + filtros, "GET", undefined, opcoes)
+    const resumo = await listar("?status=PLANEJADA&page=1&limit=1")
+    assert.equal(resumo.status, 200)
+    assert.equal(resumo.body.data.count, 2)
+    assert.equal(resumo.body.data.rows[0].id, op.id)
+    assert.equal(resumo.body.data.rows[0].quantidade_planejada, "10")
+    assert.equal(resumo.body.data.rows[0].etapaAtual.ordem, 1)
+    assert.equal(resumo.body.data.rows[0].itens[0].quantidade_produzida, "0")
+    const outraCor = await prisma.cores.create({
+      data: { id_empresa: empresas[1], nome: "Cor da outra empresa" },
+    })
+    const outroTamanho = await prisma.tamanhos.create({
+      data: { id_empresa: empresas[1], nome: "Tamanho da outra empresa" },
+    })
+    try {
+      await prisma.ordem_producao_item.update({
+        where: { id: itemOP.id },
+        data: { id_cor: outraCor.id, id_tamanho: outroTamanho.id },
+      })
+      const legado = await listar("?page=1&limit=1")
+      assert.equal(legado.status, 200)
+      const dimensoes = legado.body.data.rows[0].itens[0]
+      assert.equal(dimensoes.id_cor, null)
+      assert.equal(dimensoes.id_tamanho, null)
+      assert.equal(dimensoes.cores, null)
+      assert.equal(dimensoes.tamanhos, null)
+    } finally {
+      await prisma.ordem_producao_item.update({
+        where: { id: itemOP.id },
+        data: { id_cor: itemOP.id_cor, id_tamanho: itemOP.id_tamanho },
+      })
+    }
+    assert.equal((await listar("?page=0")).status, 400)
+    assert.equal((await listar("?status=INEXISTENTE")).status, 400)
+    assert.equal((await listar("", { usuario: null })).status, 401)
+    assert.equal((await listar("", { usuario: 1 })).status, 403)
+    const outroContexto = { usuario: 5, empresa: empresas[1] }
+    assert.deepEqual((await listar("", outroContexto)).body.data.rows, [])
+    const previsao = new Date("2027-01-01T00:00:00Z")
+    const outrasOrdens = []
+    for (const numero of ["EMPRESA-B-01", "EMPRESA-B-02"]) {
+      outrasOrdens.push(
+        await prisma.ordem_producao.create({
+          data: {
+            id_empresa: empresas[1],
+            id_usuario: a.usuarios[5],
+            numero,
+            data_previsao: previsao,
           },
-          randomUUID(),
-          200,
-        )
-        await post(`/api/ordem_producao/${id}/liberar`, {}, randomUUID(), 200)
-        const [primeiraEtapa] =
-          await prisma.ordem_producao_fluxo_setor.findMany({
-            where: { id_ordem_producao: id },
-            orderBy: { ordem: "asc" },
-          })
-        await post(
-          `/api/ordem_producao/${id}/etapas/${primeiraEtapa.id}/iniciar`,
-          {},
-          randomUUID(),
-          200,
-        )
-        const iniciada = await prisma.ordem_producao.findUniqueOrThrow({
-          where: { id },
-        })
-        assert.equal(iniciada.status, "EM_PRODUCAO")
-        assert.ok(iniciada.data_inicio)
-        assert.equal(
-          iniciada.data_previsao.toISOString(),
-          persistida.data_previsao.toISOString(),
-        )
-        const semLogin = await a.chamar(
-          "/api/ordens-producao",
+        }),
+      )
+    }
+    for (const [i, ordem] of outrasOrdens.entries()) {
+      const resultado = await listar(
+        `?ordenar_por=data_previsao&ordem=asc&page=${i + 1}&limit=1`,
+        outroContexto,
+      )
+      assert.equal(resultado.status, 200)
+      assert.equal(resultado.body.data.count, 2)
+      assert.deepEqual(
+        resultado.body.data.rows.map((linha) => linha.id),
+        [ordem.id],
+      )
+    }
+    assert.deepEqual(
+      (await listar()).body.data.rows.map((linha) => linha.id),
+      [op.id, cabecalhoNumerico.id],
+    )
+    assert.equal(
+      (
+        await a.chamar(
+          `${rotaOrdens}/${op.id}`,
           "GET",
           undefined,
-          { usuario: null },
+          outroContexto,
         )
-        assert.equal(semLogin.status, 401)
-      },
+      ).status,
+      404,
     )
-    op = await post("/api/ordem_producao", {
-      numero: `OP-${randomUUID()}`,
-      quantidade_planejada: "3.000",
-      id_local_estoque: locais[1].id,
-    })
-    const itemOP = await post(`/api/ordem_producao/${op.id}/itens`, {
-      id_produto: produto,
-      id_variacao: m.id,
-      quantidade: "3.000",
-    })
-    await post(`/api/ordem_producao/${op.id}/liberar`, {}, randomUUID(), 200)
+    const editar = (observacao, chave) =>
+      a.chamar(
+        `${rotaOrdens}/${op.id}`,
+        "PATCH",
+        {
+          statusEsperado: "PLANEJADA",
+          observacao,
+        },
+        { chave },
+      )
+    const chaveEdicao = randomUUID()
+    assert.equal((await editar("Edição original", chaveEdicao)).status, 200)
+    assert.equal((await editar("Edição posterior", randomUUID())).status, 200)
+    assert.equal((await editar("Edição original", chaveEdicao)).status, 200)
+    assert.equal(
+      (await a.chamar(`${rotaOrdens}/${op.id}`)).body.ordem.observacao,
+      "Edição posterior",
+    )
+    await post(
+      `${rotaOrdens}/${op.id}/avancar`,
+      {
+        statusEsperado: "PLANEJADA",
+        setorEsperado: null,
+        statusDestino: "LIBERADA",
+      },
+      randomUUID(),
+      200,
+    )
     const reservaMaterial = await post("/api/estoque/reservas", {
       origem: "PRODUCAO",
       idOrigem: op.id,
@@ -356,7 +465,45 @@ test("Três cards HTTP reais: reserva, produção, transferência, entrega, fech
       idLocalEstoque: locais[0].id,
       quantidade: "6.000",
     })
-    await post(`/api/ordem_producao/${op.id}/iniciar`, {}, randomUUID(), 200)
+    const primeiraEtapa =
+      await prisma.ordem_producao_fluxo_setor.findFirstOrThrow({
+        where: { id_ordem_producao: op.id },
+        orderBy: { ordem: "asc" },
+      })
+    await post(
+      `${rotaOrdens}/${op.id}/etapas/iniciar`,
+      {
+        etapaId: primeiraEtapa.id,
+      },
+      randomUUID(),
+      200,
+    )
+    const rotaAvanco = `${rotaOrdens}/${op.id}/avancar`
+    const pausa = {
+      statusEsperado: "EM_PRODUCAO",
+      setorEsperado: primeiraEtapa.id_setor,
+      statusDestino: "PAUSADA",
+    }
+    const chavePausa = randomUUID()
+    await post(rotaAvanco, pausa, chavePausa, 200)
+    await post(
+      rotaAvanco,
+      {
+        ...pausa,
+        statusEsperado: "PAUSADA",
+        statusDestino: "EM_PRODUCAO",
+      },
+      randomUUID(),
+      200,
+    )
+    assert.equal(
+      (await post(rotaAvanco, pausa, chavePausa, 200)).ordem.status,
+      "PAUSADA",
+    )
+    assert.equal(
+      (await a.chamar(`${rotaOrdens}/${op.id}`)).body.ordem.status,
+      "EM_PRODUCAO",
+    )
     const consumo = {
       idReserva: reservaMaterial.idReserva,
       quantidade: "6.000",
@@ -402,8 +549,8 @@ test("Três cards HTTP reais: reserva, produção, transferência, entrega, fech
     for (let i = 0; i < etapas.length; i++) {
       if (i)
         await post(
-          `/api/ordem_producao/${op.id}/etapas/${etapas[i].id}/iniciar`,
-          {},
+          `${rotaOrdens}/${op.id}/etapas/iniciar`,
+          { etapaId: etapas[i].id },
           randomUUID(),
           200,
         )
@@ -411,7 +558,7 @@ test("Três cards HTTP reais: reserva, produção, transferência, entrega, fech
       const dados = {
         idEtapa: etapas[i].id,
         idItem: itemOP.id,
-        quantidadeProduzida: "3.000",
+        quantidadeProduzida: "10.000",
         quantidadePerdida: "0.000",
         dataApontamento: dia,
       }
@@ -423,7 +570,7 @@ test("Três cards HTTP reais: reserva, produção, transferência, entrega, fech
         const r = await a.chamar(
           `/api/ordem_producao/${op.id}/itens/${itemOP.id}/producao`,
           "PUT",
-          { quantidade_produzida: "3.000", quantidade_esperada: "0" },
+          { quantidade_produzida: "10.000", quantidade_esperada: "0" },
         )
         assert.equal(r.status, 200, JSON.stringify(r.body))
         const antesConcluir = await snapshot()
@@ -444,12 +591,35 @@ test("Três cards HTTP reais: reserva, produção, transferência, entrega, fech
           "Falha da conclusão não confirma etapa/OP nem entrada parcial",
         )
       }
-      await post(
-        `/api/ordem_producao/${op.id}/etapas/${etapas[i].id}/concluir`,
-        {},
-        randomUUID(),
-        200,
-      )
+      const rotaConcluir = `${rotaOrdens}/${op.id}/etapas/concluir`
+      const confirmacao = { etapaId: etapas[i].id }
+      const chaveConclusao = randomUUID()
+      if (i === etapas.length - 1) {
+        assert.equal(
+          (
+            await a.chamar(rotaConcluir, "POST", confirmacao, {
+              chave: chaveConclusao,
+              descartarResposta: true,
+            })
+          ).status,
+          200,
+        )
+        const depoisDaConclusao = await snapshot()
+        const concluida = await post(
+          rotaConcluir,
+          confirmacao,
+          chaveConclusao,
+          200,
+        )
+        assert.equal(concluida.ordem.status, "CONCLUIDA")
+        assert.deepEqual(
+          await post(rotaConcluir, confirmacao, chaveConclusao, 200),
+          concluida,
+        )
+        await post(rotaConcluir, { etapaId: etapas[0].id }, chaveConclusao, 409)
+        await post(rotaConcluir, confirmacao, randomUUID(), 409)
+        assert.equal(await snapshot(), depoisDaConclusao)
+      } else await post(rotaConcluir, confirmacao, chaveConclusao, 200)
     }
     assert.equal(
       (await prisma.ordem_producao.findUniqueOrThrow({ where: { id: op.id } }))
@@ -458,7 +628,7 @@ test("Três cards HTTP reais: reserva, produção, transferência, entrega, fech
     )
     assert.equal(
       (await posicao(produto, locais[1].id)).quantidade.toFixed(3),
-      "3.000",
+      "10.000",
     )
     assert.equal(
       (await posicao(produto, locais[2].id)).quantidade.toFixed(3),
@@ -477,9 +647,23 @@ test("Três cards HTTP reais: reserva, produção, transferência, entrega, fech
       movimentosOP.map((m) => [m.tipo, m.quantidade.toFixed(3)]),
       [
         ["SAIDA_PRODUCAO", "6.000"],
-        ["ENTRADA_PRODUCAO", "3.000"],
+        ["ENTRADA_PRODUCAO", "10.000"],
       ],
     )
+    for (const mov of movimentosOP) {
+      const registro = await kardex({
+        idProduto: mov.id_produto,
+        idLocalEstoque: mov.id_local_estoque,
+        origemTipo: mov.origem_tipo,
+        origemId: op.id,
+      })
+      assert.equal(registro.dados[0].idMovimentacao, mov.id)
+      assert.equal(registro.dados[0].tipo, mov.tipo)
+      assert.equal(
+        registro.resumo.saldos.fechamento,
+        mov.tipo === "SAIDA_PRODUCAO" ? "4.000" : "10.000",
+      )
+    }
     assert.equal(
       await prisma.kardex.count({
         where: { id_movimentacao: { in: movimentosOP.map((m) => m.id) } },
@@ -500,12 +684,325 @@ test("Três cards HTTP reais: reserva, produção, transferência, entrega, fech
       "Consumo, apontamento final e conclusão confirmados com uma saída, uma entrada e dois Kardex.",
     )
     const concluida = await snapshot()
-    assert.equal(
-      (await a.chamar(`/api/ordem_producao/${op.id}/concluir`, "POST", {}))
-        .status,
+    await postOutro(
+      `/api/ordem_producao/${op.id}/concluir`,
+      {},
+      randomUUID(),
       409,
     )
     assert.equal(await snapshot(), concluida)
+    await t.test(
+      "expedição de 6 das 10 peças da OP e conferência real em loja vazia",
+      async () => {
+        const rotaEnvio = "/api/estoque/transferencias/enviar"
+        const dados = {
+          idProduto: produto,
+          idVariacao: m.id,
+          idLocalOrigem: locais[1].id,
+          idSetorOrigem: setores[4].id,
+          idLocalDestino: locais[3].id,
+          idSetorDestino: setores[6].id,
+          quantidade: "6.000",
+          observacao: "Expedição das peças prontas",
+        }
+        const saldoLoja = async () => {
+          const r = await a.chamar(
+            `/api/estoque/saldo?idProduto=${produto}&idLocalEstoque=${locais[3].id}`,
+          )
+          assert.equal(r.status, 200)
+          return r.body.saldo
+        }
+        assert.equal(await saldoLoja(), "0.000")
+        assert.equal(
+          (await posicao(produto, locais[1].id)).quantidade.toFixed(3),
+          "10.000",
+        )
+
+        const antesEnvio = await snapshot()
+        const falhaEnvio = await a.falhaControlada(
+          "auditoria",
+          `NEW.id_empresa = ${empresa}`,
+          () => a.chamar(rotaEnvio, "POST", dados, { chave: randomUUID() }),
+        )
+        assert.equal(falhaEnvio.status, 500)
+        assert.equal(await snapshot(), antesEnvio)
+        await post(
+          rotaEnvio,
+          { ...dados, idSetorOrigem: setores[5].id },
+          randomUUID(),
+          409,
+        )
+        await post(
+          rotaEnvio,
+          { ...dados, idLocalDestino: locais[2].id },
+          randomUUID(),
+          409,
+        )
+        await post(
+          rotaEnvio,
+          {
+            ...dados,
+            idLocalOrigem: locais[2].id,
+            idSetorOrigem: setores[5].id,
+            quantidade: "1.000",
+          },
+          randomUUID(),
+          409,
+        )
+        assert.equal(await snapshot(), antesEnvio)
+
+        const chave = randomUUID()
+        const descartada = await a.chamar(rotaEnvio, "POST", dados, {
+          chave,
+          descartarResposta: true,
+        })
+        assert.equal(descartada.status, 201)
+        const enviado = await post(
+          rotaEnvio,
+          { ...dados, quantidade: "6.0" },
+          chave,
+          200,
+        )
+        await post(rotaEnvio, { ...dados, quantidade: "7.000" }, chave, 409)
+        assert.equal(
+          (await posicao(produto, locais[1].id)).quantidade.toFixed(3),
+          "4.000",
+        )
+        assert.equal(await saldoLoja(), "0.000")
+
+        const antesRecuperar = await snapshot()
+        const headers = { "X-Recuperar-Transferencia": "1" }
+        const conhecida = await a.chamar(rotaEnvio, "POST", dados, {
+          chave,
+          headers,
+        })
+        assert.equal(conhecida.status, 200)
+        assert.deepEqual(conhecida.body.data, enviado)
+        for (const opts of [{ chave: randomUUID() }, { ...outro, chave }]) {
+          const recusada = await a.chamar(rotaEnvio, "POST", dados, {
+            ...opts,
+            headers,
+          })
+          assert.equal(recusada.status, 404)
+          assert.equal(recusada.body.code, "RECUPERACAO_INDISPONIVEL")
+        }
+        const conflitoLocal = await post(
+          rotaEnvio,
+          {
+            ...dados,
+            idSetorDestino: setores[2].id,
+            quantidade: "1.000",
+          },
+          randomUUID(),
+          409,
+        )
+        assert.equal(conflitoLocal.code, "TRANSFERENCIA_RECUSADA")
+        const conflitoSetor = await post(
+          rotaEnvio,
+          {
+            ...dados,
+            idLocalDestino: locais[0].id,
+            quantidade: "1.000",
+          },
+          randomUUID(),
+          409,
+        )
+        assert.equal(conflitoSetor.code, "TRANSFERENCIA_RECUSADA")
+        assert.equal(
+          (await posicao(produto, locais[3].id)).quantidade.toFixed(3),
+          "0.000",
+        )
+        assert.equal(await snapshot(), antesRecuperar)
+        const rotaConsulta = "/api/estoque/transferencias"
+        const lista = await a.chamar(
+          `${rotaConsulta}?status=ENVIADA&idLocalDestino=${locais[3].id}&limite=1`,
+        )
+        assert.equal(lista.status, 200)
+        assert.equal(lista.body.data.total, 1)
+        assert.equal(lista.body.data.dados[0].id, enviado.idTransferencia)
+        assert.equal(lista.body.data.dados[0].quantidade, "6.000")
+        assert.equal(lista.body.data.dados[0].origem.local, locais[1].nome)
+        assert.equal(lista.body.data.dados[0].destino.local, locais[3].nome)
+        assert.equal(lista.body.data.dados[0].produto.unidade, "UN")
+        assert.ok(lista.body.data.dados[0].enviadoPor)
+        assert.deepEqual(
+          (await a.chamar(rotaConsulta, "GET", undefined, outroContexto)).body
+            .data.dados,
+          [],
+        )
+        assert.equal(
+          (
+            await a.chamar(rotaConsulta, "GET", undefined, {
+              empresa: empresas[1],
+            })
+          ).status,
+          403,
+        )
+        assert.equal(
+          (await a.chamar(rotaConsulta, "GET", undefined, { usuario: null }))
+            .status,
+          401,
+        )
+
+        const rotaReceber = `${rotaConsulta}/${enviado.idTransferencia}/receber`
+        const antesReceber = await snapshot()
+        for (const invalido of [
+          {},
+          { quantidade: "abc" },
+          { quantidade: "6.0001" },
+          { quantidade: "-1" },
+          { quantidade: "6", idLocalDestino: locais[2].id },
+        ])
+          await post(rotaReceber, invalido, randomUUID(), 400)
+        for (const quantidade of ["0", "5.000", "7.000"]) {
+          const recusa = await post(
+            rotaReceber,
+            { quantidade },
+            randomUUID(),
+            409,
+          )
+          assert.equal(recusa.code, "TRANSFERENCIA_RECUSADA")
+        }
+        const estrangeira = await a.chamar(
+          rotaReceber,
+          "POST",
+          { quantidade: "6" },
+          { ...outroContexto, chave: randomUUID() },
+        )
+        assert.equal(estrangeira.status, 404)
+        const semPermissao = await a.chamar(
+          rotaReceber,
+          "POST",
+          { quantidade: "6" },
+          { usuario: 1, chave: randomUUID() },
+        )
+        assert.equal(semPermissao.status, 403)
+        const reservaEmTransito = await a.chamar(
+          "/api/estoque/reservas",
+          "POST",
+          {
+            ...alocar,
+            idLocalEstoque: locais[3].id,
+            quantidade: "1.000",
+          },
+          { chave: randomUUID() },
+        )
+        assert.equal(reservaEmTransito.status, 409)
+        assert.equal(await saldoLoja(), "0.000")
+        assert.equal(await snapshot(), antesReceber)
+
+        const falhaEntrada = await a.falhaControlada(
+          "auditoria",
+          `NEW.id_empresa = ${empresa}`,
+          () =>
+            a.chamar(
+              rotaReceber,
+              "POST",
+              { quantidade: "6" },
+              { chave: randomUUID() },
+            ),
+        )
+        assert.equal(falhaEntrada.status, 500)
+        assert.equal(await snapshot(), antesReceber)
+
+        const chaveReceber = randomUUID()
+        const [a1, a2] = await Promise.all([
+          a.chamar(
+            rotaReceber,
+            "POST",
+            { quantidade: "6.000" },
+            { chave: chaveReceber, descartarResposta: true },
+          ),
+          postOutro(rotaReceber, { quantidade: "6" }),
+        ])
+        assert.equal(a1.status, 201)
+        const recuperada = await post(
+          rotaReceber,
+          { quantidade: "6.0" },
+          chaveReceber,
+          200,
+        )
+        assert.deepEqual(recuperada, a2)
+        const chaveLegada = randomUUID()
+        const tipoLegado = `receberTransferencia:${enviado.idTransferencia}`
+        const idUsuario = a.usuarios[0]
+        await prisma.operacao_erp.create({
+          data: {
+            id_empresa: empresa,
+            id_usuario: idUsuario,
+            chave: chaveLegada,
+            tipo: tipoLegado,
+            hash: createHash("sha256")
+              .update(
+                JSON.stringify({ tipo: tipoLegado, idUsuario, input: {} }),
+              )
+              .digest("hex"),
+            resultado: recuperada,
+          },
+        })
+        const antesReplayLegado = await snapshot()
+        assert.deepEqual(
+          await post(rotaReceber, {}, chaveLegada, 200),
+          recuperada,
+        )
+        await post(rotaReceber, {}, randomUUID(), 400)
+        assert.equal(await snapshot(), antesReplayLegado)
+        await post(rotaReceber, { quantidade: "5" }, randomUUID(), 409)
+        assert.equal(await saldoLoja(), "6.000")
+        assert.equal(
+          (await posicao(produto, locais[1].id)).quantidade.toFixed(3),
+          "4.000",
+        )
+        const auditoria = await prisma.auditoria.findMany({
+          where: {
+            id_empresa: empresa,
+            tabela: "transferencia_estoque",
+            id_registro: enviado.idTransferencia,
+          },
+          orderBy: { id: "asc" },
+        })
+        assert.deepEqual(
+          auditoria.map((r) => r.acao),
+          ["INSERT", "UPDATE"],
+        )
+        assert.equal(
+          JSON.parse(auditoria[1].dados_novos).quantidadeConferida,
+          "6.000",
+        )
+        const entrada = await kardex({
+          origemTipo: "TRANSFERENCIA_RECEBIMENTO",
+          origemId: enviado.idTransferencia,
+        })
+        assert.equal(entrada.dados.length, 1)
+        assert.equal(
+          entrada.dados[0].idMovimentacao,
+          recuperada.idMovimentoEntrada,
+        )
+        assert.equal(
+          entrada.dados[0].idMovimentoRelacionado,
+          enviado.idMovimentoSaida,
+        )
+        assert.equal(
+          (
+            await a.chamar(
+              `${rotaConsulta}?status=ENVIADA&idLocalDestino=${locais[3].id}`,
+            )
+          ).body.data.total,
+          0,
+        )
+        const historico = await a.chamar(
+          `${rotaConsulta}?status=RECEBIDA&idTransferencia=${enviado.idTransferencia}`,
+        )
+        assert.equal(historico.body.data.total, 1)
+        assert.ok(historico.body.data.dados[0].recebidoPor)
+      },
+    )
+
+    await prisma.ficha_tecnica_item.updateMany({
+      where: { id_ficha_tecnica: ficha.id },
+      data: { quantidade: "2.000" },
+    })
+
     const transferencia = await post("/api/estoque/transferencias/enviar", {
       idProduto: produto,
       idVariacao: m.id,
@@ -518,22 +1015,54 @@ test("Três cards HTTP reais: reserva, produção, transferência, entrega, fech
     })
     assert.equal(
       (await posicao(produto, locais[1].id)).quantidade.toFixed(3),
-      "0.000",
+      "1.000",
     )
     assert.equal(
       (await posicao(produto, locais[2].id)).quantidade.toFixed(3),
       "102.000",
     )
     const chaveReceber = randomUUID()
-    await post(
+    const envio = await kardex({
+      origemTipo: "TRANSFERENCIA_ENVIO",
+      origemId: transferencia.idTransferencia,
+    })
+    assert.equal(envio.dados[0].idMovimentacao, transferencia.idMovimentoSaida)
+    assert.equal(envio.dados[0].idMovimentoRelacionado, null)
+    assert.deepEqual(
+      (
+        await kardex({
+          origemTipo: "TRANSFERENCIA_RECEBIMENTO",
+          origemId: transferencia.idTransferencia,
+        })
+      ).dados,
+      [],
+    )
+    const chegada = await post(
       `/api/estoque/transferencias/${transferencia.idTransferencia}/receber`,
-      {},
+      { quantidade: "3.000" },
       chaveReceber,
+    )
+    const recebidoKardex = await kardex({
+      origemTipo: "TRANSFERENCIA_RECEBIMENTO",
+      origemId: transferencia.idTransferencia,
+    })
+    assert.equal(
+      recebidoKardex.dados[0].idMovimentacao,
+      chegada.idMovimentoEntrada,
+    )
+    assert.equal(
+      recebidoKardex.dados[0].idMovimentoRelacionado,
+      transferencia.idMovimentoSaida,
+    )
+    assert.equal(
+      (await kardex({ idMovimentacao: transferencia.idMovimentoSaida }))
+        .dados[0].idMovimentoRelacionado,
+      chegada.idMovimentoEntrada,
     )
     const recebida = await snapshot()
     await post(
       `/api/estoque/transferencias/${transferencia.idTransferencia}/receber`,
-      {},
+      { quantidade: "3.000" },
       chaveReceber,
       200,
     )
@@ -584,6 +1113,19 @@ test("Três cards HTTP reais: reserva, produção, transferência, entrega, fech
       ],
     })
     assert.equal(completa.status, "ENTREGUE")
+    const livroEntrega = await kardex({
+      idProduto: produto,
+      idLocalEstoque: locais[2].id,
+      origemTipo: "PEDIDO_ENTREGA",
+    })
+    assert.deepEqual(
+      livroEntrega.dados.map((r) => [r.direcao, r.quantidade]),
+      [
+        ["SAIDA", "3.000"],
+        ["SAIDA", "2.000"],
+      ],
+    )
+    assert.equal(livroEntrega.resumo.saldos.fechamento, "100.000")
     const estoqueFinal = await posicao(produto, locais[2].id)
     assert.equal(estoqueFinal.quantidade.toFixed(3), "100.000")
     assert.equal(
@@ -1206,7 +1748,13 @@ test("Três cards HTTP reais: reserva, produção, transferência, entrega, fech
         })
         const item = await post(`/api/ordem_producao/${ordem.id}/itens`, {
           id_produto: produto,
+          id_variacao: m.id,
           quantidade: "1.000",
+        })
+        // A inclusão atual exige a grade. A perda também precisa cobrir uma ordem legada sem essas referências.
+        await prisma.ordem_producao_item.update({
+          where: { id: item.id },
+          data: { id_cor: null, id_tamanho: null, tamanho: "UNICO" },
         })
         const rota = `/api/ordem_producao/${ordem.id}`
         await post(`${rota}/liberar`, {}, randomUUID(), 409)
@@ -1421,9 +1969,354 @@ test("Três cards HTTP reais: reserva, produção, transferência, entrega, fech
         }
       },
     )
-    assert.ok(ficha.id)
+    await t.test(
+      "OP preserva itens e planejamento com decimais equivalentes",
+      async () => {
+        const id = cabecalhoNumerico.id
+        const rota = `/api/ordem_producao/${id}/itens`
+        const primeira = await post(rota, {
+          id_produto: produto,
+          id_variacao: m.id,
+          quantidade: "3",
+        })
+        const ajusteCabecalho = await a.chamar(`${rotaOrdens}/${id}`, "PATCH", {
+          statusEsperado: "PLANEJADA",
+          quantidade: "3.000",
+        })
+        assert.equal(ajusteCabecalho.status, 200)
+        assert.equal(ajusteCabecalho.body.ordem.quantidade_planejada, "3")
+        await post(rota, {
+          id_produto: produto,
+          id_variacao: g.id,
+          quantidade: "2",
+        })
+        const planejamento = () =>
+          prisma.ordem_producao_item.findMany({
+            where: { id_ordem_producao: id },
+            orderBy: { id: "asc" },
+            include: { ordem_producao_consumo_planejado: true },
+          })
+        const anterior = await planejamento()
+        await prisma.ficha_tecnica_item.updateMany({
+          where: { id_ficha_tecnica: ficha.id },
+          data: { quantidade: "5" },
+        })
+        const alterarOrdem = (quantidade) =>
+          a.chamar(`${rotaOrdens}/${id}`, "PATCH", {
+            statusEsperado: "PLANEJADA",
+            quantidade,
+            observacao: "Ajuste sem alterar a composição",
+          })
+        const editarItem = (quantidade) =>
+          a.chamar(`${rota}/${primeira.id}`, "PATCH", {
+            quantidade,
+          })
+        assert.equal((await alterarOrdem("3.000")).status, 200)
+        assert.equal((await editarItem("3.000")).status, 200)
+        assert.deepEqual(await planejamento(), anterior)
+        assert.equal((await alterarOrdem("3.001")).status, 409)
+        assert.equal((await editarItem("3.001")).status, 200)
+        const atual = await planejamento()
+        assert.equal(
+          atual[0].ordem_producao_consumo_planejado[0].quantidade_necessaria.toFixed(
+            3,
+          ),
+          "15.005",
+        )
+        assert.deepEqual(atual[1], anterior[1])
+      },
+    )
+
+    await t.test(
+      "Opções de OP usam cota de leitura e exibem somente grades válidas",
+      async () => {
+        const cor = await prisma.cores.create({
+          data: { id_empresa: empresa, nome: "Inativa", status: "INATIVA" },
+        })
+        const corAtiva = await prisma.cores.create({
+          data: { id_empresa: empresa, nome: "Ativa" },
+        })
+        const tamanho = await prisma.tamanhos.create({
+          data: { id_empresa: empresa, nome: "Inativo", status: "INATIVO" },
+        })
+        const variante = (dados) =>
+          prisma.produto_variacoes.create({
+            data: { id_empresa: empresa, id_produto: produto, ...dados },
+          })
+        const invalidaCor = await variante({ id_cor: cor.id })
+        const invalidaTamanho = await variante({
+          id_tamanho: tamanho.id,
+          id_cor: corAtiva.id,
+        })
+        const somenteCor = await variante({ id_cor: corAtiva.id })
+        const contexto = { usuario: 5, empresa }
+        const buscar = () =>
+          a.chamar(`${rotaOrdens}/opcoes`, "GET", undefined, contexto)
+        const opcoes = await buscar()
+        const disponiveis = opcoes.body.data.produtos
+          .find((p) => p.id === produto)
+          .produto_variacoes.map((v) => v.id)
+        assert.ok(
+          disponiveis.includes(m.id) && disponiveis.includes(somenteCor.id),
+        )
+        assert.ok(
+          !disponiveis.includes(invalidaCor.id) &&
+            !disponiveis.includes(invalidaTamanho.id),
+        )
+        const abrir = (dados) =>
+          a.chamar(rotaOrdens, "POST", dados, {
+            ...contexto,
+            chave: randomUUID(),
+          })
+        assert.equal(
+          (await abrir({ ...abertura, idVariacao: invalidaCor.id })).status,
+          400,
+        )
+        assert.equal(
+          (await abrir({ ...abertura, idVariacao: invalidaTamanho.id })).status,
+          400,
+        )
+        let consultas = 1
+        while (consultas <= 120) {
+          const consulta = await buscar()
+          if (consulta.status === 429) break
+          assert.equal(consulta.status, 200)
+          consultas++
+        }
+        assert.ok(
+          consultas > 30 && consultas <= 120,
+          `Buscas antes do limite: ${consultas}`,
+        )
+        const ordemValida = await abrir({
+          ...abertura,
+          idVariacao: somenteCor.id,
+        })
+        assert.equal(ordemValida.status, 201, JSON.stringify(ordemValida.body))
+        let esgotou = false
+        for (let i = 0; i < 30 && !esgotou; i++) {
+          const resposta = await abrir(abertura)
+          esgotou = resposta.status === 429
+          if (!esgotou) assert.equal(resposta.status, 201)
+        }
+        assert.ok(esgotou, "A cota de escrita continua sendo aplicada.")
+      },
+    )
+
+    await t.test(
+      "card OP: abertura com previsão hoje, edição e início da primeira etapa",
+      async () => {
+        const criada = await post("/api/ordens-producao", {
+          idProduto: produto,
+          quantidade: "1.000",
+          tamanho: "UNICO",
+          prioridade: "NORMAL",
+          observacao: "Validação HTTP do card",
+          dataPrevisao: `${dia}T00:00:00.000Z`,
+        })
+        const id = criada.ordem.id
+        const listagem = await a.chamar(
+          `/api/ordens-producao?page=1&limit=25&numero=${encodeURIComponent(criada.ordem.numero)}`,
+        )
+        assert.equal(listagem.status, 200)
+        const linha = listagem.body.data.rows.find((row) => row.id === id)
+        assert.equal(linha?.observacao, "Validação HTTP do card")
+        const editar = await a.chamar(`/api/ordens-producao/${id}`, "PATCH", {
+          statusEsperado: "PLANEJADA",
+          quantidade: "2.000",
+          tamanho: "UNICO",
+          prioridade: "ALTA",
+          observacao: "Edição persistida pelo card",
+        })
+        assert.equal(editar.status, 200, JSON.stringify(editar.body))
+        const detalhe = await a.chamar(`/api/ordens-producao/${id}`)
+        assert.equal(detalhe.status, 200)
+        assert.equal(
+          detalhe.body.ordem.observacao,
+          "Edição persistida pelo card",
+        )
+        assert.equal(detalhe.body.ordem.quantidade_planejada, "2")
+        const persistida = await prisma.ordem_producao.findUniqueOrThrow({
+          where: { id },
+        })
+        assert.equal(persistida.quantidade_planejada.toFixed(3), "2.000")
+        await post(
+          `/api/ordem_producao/${id}/regularizar`,
+          {
+            motivo: "Destino da fixture de previsão para hoje",
+            idLocal: locais[1].id,
+            variacoes: [
+              {
+                idItem: criada.ordem.ordem_producao_item[0].id,
+                idVariacao: m.id,
+              },
+            ],
+          },
+          randomUUID(),
+          200,
+        )
+        await post(`/api/ordem_producao/${id}/liberar`, {}, randomUUID(), 200)
+        const [primeiraEtapa] =
+          await prisma.ordem_producao_fluxo_setor.findMany({
+            where: { id_ordem_producao: id },
+            orderBy: { ordem: "asc" },
+          })
+        await post(
+          `/api/ordem_producao/${id}/etapas/${primeiraEtapa.id}/iniciar`,
+          {},
+          randomUUID(),
+          200,
+        )
+        const iniciada = await prisma.ordem_producao.findUniqueOrThrow({
+          where: { id },
+        })
+        assert.equal(iniciada.status, "EM_PRODUCAO")
+        assert.ok(iniciada.data_inicio)
+        assert.equal(
+          iniciada.data_previsao.toISOString(),
+          persistida.data_previsao.toISOString(),
+        )
+        const semLogin = await a.chamar(
+          "/api/ordens-producao",
+          "GET",
+          undefined,
+          { usuario: null },
+        )
+        assert.equal(semLogin.status, 401)
+      },
+    )
+    await t.test(
+      "expedições concorrentes respeitam o saldo exato e a grade",
+      async () => {
+        const novo = await prisma.produtos.create({
+          data: {
+            id_tipo_produto: tipo,
+            nome: `Tecido fracionável ${randomUUID()}`,
+            codigo: randomUUID(),
+            unidade: "M",
+            produto_empresa: { create: { id_empresa: empresa } },
+          },
+        })
+        a.produtos.push(novo.id)
+        const [disponivel, outraVariacao] = await Promise.all(
+          [m, g].map((v) =>
+            prisma.produto_variacoes.create({
+              data: {
+                id_empresa: empresa,
+                id_produto: novo.id,
+                id_cor: v.id_cor,
+                id_tamanho: v.id_tamanho,
+              },
+            }),
+          ),
+        )
+        const localExterno = await prisma.locais_estoque.create({
+          data: { id_empresa: empresas[1], nome: "Local externo" },
+        })
+        await entrada(
+          novo.id,
+          locais[1].id,
+          setores[4].id,
+          "0.300",
+          disponivel.id,
+        )
+        const rota = "/api/estoque/transferencias/enviar"
+        const dados = {
+          idProduto: novo.id,
+          idVariacao: disponivel.id,
+          idLocalOrigem: locais[1].id,
+          idSetorOrigem: setores[4].id,
+          idLocalDestino: locais[3].id,
+          idSetorDestino: setores[6].id,
+          quantidade: "0.200",
+          observacao: "Expedição fracionável",
+        }
+        const antes = await snapshot()
+        await post(
+          rota,
+          { ...dados, idVariacao: outraVariacao.id },
+          randomUUID(),
+          409,
+        )
+        await post(
+          rota,
+          { ...dados, idLocalDestino: localExterno.id },
+          randomUUID(),
+          404,
+        )
+        assert.equal(await snapshot(), antes)
+        const concorrentes = await Promise.all([
+          a.chamar(rota, "POST", dados, { chave: randomUUID() }),
+          a.chamar(rota, "POST", dados, { ...outro, chave: randomUUID() }),
+        ])
+        assert.deepEqual(concorrentes.map((r) => r.status).sort(), [201, 409])
+        const linha = await prisma.transferencia_estoque.findFirstOrThrow({
+          where: { id_empresa: empresa, id_produto: novo.id },
+        })
+        assert.equal(
+          await prisma.transferencia_estoque.count({
+            where: { id_empresa: empresa, id_produto: novo.id },
+          }),
+          1,
+        )
+        assert.equal(
+          (await posicao(novo.id, locais[1].id)).quantidade.toFixed(3),
+          "0.100",
+        )
+        await postOutro(`/api/estoque/transferencias/${linha.id}/receber`, {
+          quantidade: "0.2",
+        })
+        assert.equal(
+          (await posicao(novo.id, locais[3].id)).quantidade.toFixed(3),
+          "0.200",
+        )
+        const seguinte = await postOutro(rota, {
+          ...dados,
+          quantidade: "0.100",
+        })
+        assert.notEqual(seguinte.idTransferencia, linha.id)
+        const posicaoDestino = await posicao(novo.id, locais[3].id)
+        assert.equal(posicaoDestino.id_setor, setores[6].id)
+        assert.equal(posicaoDestino.quantidade.toFixed(3), "0.200")
+        assert.equal(
+          (await posicao(novo.id, locais[1].id)).quantidade.toFixed(3),
+          "0.000",
+        )
+      },
+    )
+
+    await t.test(
+      "sessão revogada bloqueia consulta e confirmação de transferências",
+      async () => {
+        const revogada = await a.chamar("/api/auth/logout", "POST", undefined, {
+          usuario: 5,
+        })
+        assert.ok(revogada.status === 200 || revogada.status === 204)
+        const consulta = await a.chamar(
+          "/api/estoque/transferencias",
+          "GET",
+          undefined,
+          outro,
+        )
+        const tentativa = await a.chamar(
+          `/api/estoque/transferencias/${transferencia.idTransferencia}/receber`,
+          "POST",
+          { quantidade: "3" },
+          { ...outro, chave: randomUUID() },
+        )
+        assert.equal(consulta.status, 401)
+        assert.equal(tentativa.status, 401)
+      },
+    )
   } finally {
     const scope = { in: empresas }
+    await prisma.compra_recebimento_linha?.deleteMany({
+      where: { id_empresa: scope },
+    })
+    await prisma.compra_itens.deleteMany({
+      where: { compras: { id_empresa: scope } },
+    })
+    await prisma.compras.deleteMany({ where: { id_empresa: scope } })
+    await prisma.fornecedores.deleteMany({ where: { id_empresa: scope } })
     await prisma.operacao_erp.deleteMany({ where: { id_empresa: scope } })
     await prisma.transferencia_estoque.deleteMany({
       where: { id_empresa: scope },

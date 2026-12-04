@@ -2,7 +2,6 @@
 
 import { lerRespostaOperacao } from "@/features/erp/resposta-operacao"
 import { CadastroPedidos } from "@/features/pedidos/components/cadastro-pedidos"
-import { CadastroOpApi } from "@/features/producao/components/cadastro-op-api"
 
 import Link from "next/link"
 import {
@@ -20,6 +19,14 @@ import { PageHeader } from "@/components/layout/page-header"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog"
 import { Field, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
@@ -34,12 +41,20 @@ import {
   TableRow,
 } from "@/components/ui/table"
 import { SearchSelect } from "@/features/erp/components/seletor-pesquisavel"
+import { rotuloData } from "@/features/erp/datas"
 import { useAutenticacao } from "@/features/autenticacao/provedor-autenticacao"
+import {
+  CadastroOrdem,
+  type ResumoOrdem,
+  type DadosOrdem,
+  type OrdemCadastro,
+} from "@/features/producao/components/cadastro-ordem"
 import { formatarDataHora, formatarQuantidade } from "@/lib/formatacao"
 import {
   quantidade as quantidadeOperacional,
   entregaSchema,
   consumoSchema,
+  receberTransferenciaSchema,
 } from "@/modules/reservas/reservas.schema"
 
 import { reservasParaConsumo } from "../consumo"
@@ -47,6 +62,7 @@ import {
   formatarMilesimos,
   milesimos,
   quantidadeDaEntrega,
+  saldoTransferivel,
   zero,
 } from "../quantidades"
 
@@ -106,6 +122,23 @@ type Opcoes = {
 type Documento = { id: number; numero: string; status: string }
 type Pedido = Documento & {
   versao: number
+  id_endereco_entrega: number | null
+  destinatario: string | null
+  telefone_entrega: string | null
+  endereco_entrega: string | null
+  numero_entrega: string | null
+  complemento_entrega: string | null
+  bairro_entrega: string | null
+  cidade_entrega: string | null
+  estado_entrega: string | null
+  cep_entrega: string | null
+  referencia_entrega: string | null
+  contatosCliente: {
+    tipo: string
+    valor: string
+    descricao: string | null
+    principal: boolean
+  }[]
   pedido_cliente_fechamento: { id: number }[]
   pedido_cliente_item: {
     id: number
@@ -121,7 +154,7 @@ type Pedido = Documento & {
     }[]
   }[]
 }
-type Ordem = Documento & {
+type Ordem = DadosOrdem & {
   itensComPerdaIntegral?: number[]
   id_local_estoque: number | null
   id_setor: number | null
@@ -157,12 +190,6 @@ type Ordem = Documento & {
     consumo_confirmado_em: string | null
   }[]
   reserva_estoque: Reserva[]
-  ordem_producao_fluxo_setor: {
-    id: number
-    id_setor: number
-    ordem: number
-    status: string
-  }[]
 }
 type Pendente = {
   url: string
@@ -185,10 +212,45 @@ const assinar = (fn: () => void) => {
   window.addEventListener("storage", fn)
   return () => window.removeEventListener("storage", fn)
 }
+const rotaDeTransferencia = (url: string) =>
+  /^\/api\/estoque\/transferencias\/(?:enviar|\d+\/receber)$/.test(url)
+
+function lerPendente(armazenado: string | null): Pendente | null {
+  try {
+    const v = armazenado ? (JSON.parse(armazenado) as Pendente) : null
+    return v &&
+      typeof v.url === "string" &&
+      v.url.startsWith("/api/") &&
+      typeof v.chave === "string" &&
+      ["POST", "PUT", "PATCH"].includes(v.metodo)
+      ? v
+      : null
+  } catch {
+    return null
+  }
+}
+
+function useRegistroSessao(chave: string) {
+  return useSyncExternalStore(
+    assinar,
+    useCallback(() => {
+      try {
+        return sessionStorage.getItem(chave)
+      } catch {
+        return null
+      }
+    }, [chave]),
+    () => null,
+  )
+}
 async function json<T>(response: Response): Promise<T> {
+  if (!response.ok) {
+    const erro = await response.json().catch(() => null)
+    throw new Error(erro?.error ?? "Não foi possível consultar os dados.", {
+      cause: response.status,
+    })
+  }
   const value = await response.json()
-  if (!response.ok)
-    throw new Error(value.error ?? "Não foi possível consultar os dados.")
   return (value.data ?? value) as T
 }
 function useConsulta<T>(
@@ -201,6 +263,8 @@ function useConsulta<T>(
     url?: string
     dados: T | null
     erro: string
+    status?: number
+    revisao?: number
   }>({
     dados: null,
     erro: "",
@@ -211,7 +275,8 @@ function useConsulta<T>(
     requisitar(url, { signal: controller.signal })
       .then(json<T>)
       .then((dados) => {
-        if (!controller.signal.aborted) setEstado({ url, dados, erro: "" })
+        if (!controller.signal.aborted)
+          setEstado({ url, dados, erro: "", revisao })
       })
       .catch((e: unknown) => {
         if (!controller.signal.aborted)
@@ -219,11 +284,23 @@ function useConsulta<T>(
             url,
             dados: manterDados ? anterior.dados : null,
             erro: e instanceof Error ? e.message : "Falha na consulta.",
+            status:
+              e instanceof Error && typeof e.cause === "number"
+                ? e.cause
+                : undefined,
+            revisao,
           }))
       })
     return () => controller.abort()
   }, [url, requisitar, revisao, manterDados])
-  return estado.url === url || manterDados ? estado : { dados: null, erro: "" }
+  return {
+    ...(estado.url === url || (url && manterDados)
+      ? estado
+      : { dados: null, erro: "", status: undefined }),
+    carregando: Boolean(
+      url && (estado.url !== url || estado.revisao !== revisao),
+    ),
+  }
 }
 function Seletor({
   titulo,
@@ -307,7 +384,7 @@ export function OperacoesEstoque({ origem = "RESERVAS" }: { origem?: Origem }) {
       )}
       {estado === "carregando" ? (
         <Skeleton className="h-64 w-full" />
-      ) : estado !== "autenticado" || !empresa ? (
+      ) : estado !== "autenticado" || !empresa || !usuario ? (
         <Alert>
           <AlertDescription>
             Entre na sua conta e selecione uma empresa.
@@ -315,9 +392,11 @@ export function OperacoesEstoque({ origem = "RESERVAS" }: { origem?: Origem }) {
         </Alert>
       ) : (
         <Conteudo
-          key={`${usuario?.email}:${empresa.id}:${origem}`}
+          key={`${usuario.id}:${empresa.id}:${origem}`}
           origem={origem}
-          identidade={`${usuario?.email}:${empresa.id}`}
+          identidade={`${usuario.email}:${empresa.id}`}
+          idUsuario={usuario.id}
+          idEmpresa={empresa.id}
         />
       )}
     </>
@@ -327,44 +406,76 @@ export function OperacoesEstoque({ origem = "RESERVAS" }: { origem?: Origem }) {
 function Conteudo({
   origem,
   identidade,
+  idUsuario,
+  idEmpresa,
 }: {
   origem: Origem
   identidade: string
+  idUsuario: string | number
+  idEmpresa: number
 }) {
-  const { requisitar } = useAutenticacao()
+  const { requisitar: executarRequisicao } = useAutenticacao()
+  const requisitar = useCallback<Api>(
+    (url, init) => {
+      const headers = new Headers(init?.headers)
+      headers.set("X-Empresa-Id", String(idEmpresa))
+      return executarRequisicao(url, { ...init, headers })
+    },
+    [executarRequisicao, idEmpresa],
+  )
   const [revisao, setRevisao] = useState(0)
   const [revisaoEntrega, setRevisaoEntrega] = useState(0)
+  const [confirmacaoTransferencia, setConfirmacaoTransferencia] =
+    useState<ConfirmacaoTransferencia | null>(null)
+  const [versaoEnvio, setVersaoEnvio] = useState(0)
   const [erro, setErro] = useState("")
   const [ocupado, setOcupado] = useState(false)
+  const [ordemCriada, setOrdemCriada] = useState<number>()
   const trava = useRef(false)
-  const chaveStorage = `erp-operacao-estoque:${identidade}`
-  const armazenado = useSyncExternalStore(
-    assinar,
-    useCallback(() => {
-      try {
-        return sessionStorage.getItem(chaveStorage)
-      } catch {
-        return null
-      }
-    }, [chaveStorage]),
-    () => null,
+  const envioAtivo = useRef<AbortController | null>(null)
+  useEffect(() => () => envioAtivo.current?.abort(), [])
+  const chaveLegada = `erp-operacao-estoque:${identidade}`
+  const chaveOperacoes = `erp-operacao-estoque-usuario:${idUsuario}:${idEmpresa}`
+  const chaveTransferencias = `erp-transferencia-estoque:${idUsuario}:${idEmpresa}`
+  const registroLegado = useRegistroSessao(chaveLegada)
+  const registroOperacoes = useRegistroSessao(chaveOperacoes)
+  const registroTransferencias = useRegistroSessao(chaveTransferencias)
+  const pendenteLegado = useMemo(
+    () => lerPendente(registroLegado),
+    [registroLegado],
   )
-  const pendente = useMemo<Pendente | null>(() => {
-    try {
-      const v = armazenado ? (JSON.parse(armazenado) as Pendente) : null
-      return v &&
-        typeof v.url === "string" &&
-        v.url.startsWith("/api/") &&
-        typeof v.chave === "string" &&
-        ["POST", "PUT"].includes(v.metodo)
-        ? v
-        : null
-    } catch {
-      return null
-    }
-  }, [armazenado])
+  const operacaoAtual = useMemo(
+    () => lerPendente(registroOperacoes),
+    [registroOperacoes],
+  )
+  const transferenciaAtual = useMemo(
+    () => lerPendente(registroTransferencias),
+    [registroTransferencias],
+  )
+  const transferenciaLegada =
+    pendenteLegado && rotaDeTransferencia(pendenteLegado.url)
+      ? pendenteLegado
+      : null
+  const operacaoLegada = transferenciaLegada ? null : pendenteLegado
+  const pendenteOperacoes = operacaoLegada ?? operacaoAtual
+  const pendenteTransferencia = transferenciaAtual ?? transferenciaLegada
+  const acessoRetomada = useConsulta<{ podeMovimentar: boolean }>(
+    origem === "RESERVAS" && pendenteTransferencia && !ocupado
+      ? "/api/estoque/transferencias?limite=1"
+      : null,
+    requisitar,
+    revisao,
+  )
+  const acessoRetomadaNegado =
+    !acessoRetomada.carregando &&
+    (acessoRetomada.status === 403 ||
+      acessoRetomada.dados?.podeMovimentar === false)
   const [buscaProduto, setBuscaProduto] = useState("")
-  const { dados: opcoes, erro: erroOpcoes } = useConsulta<Opcoes>(
+  const {
+    dados: opcoes,
+    erro: erroOpcoes,
+    carregando: atualizandoOpcoes,
+  } = useConsulta<Opcoes>(
     `/api/estoque/reservas/opcoes?busca=${encodeURIComponent(buscaProduto)}`,
     requisitar,
     revisao,
@@ -378,7 +489,21 @@ function Conteudo({
     headers?: Record<string, string>,
   ) {
     if (trava.current) return
+    const transferindo = rotaDeTransferencia(url)
+    const pendente = transferindo ? pendenteTransferencia : pendenteOperacoes
+    if (pendente && (url !== pendente.url || body !== pendente.body)) return
     const retomada = pendente !== null
+    const legado = retomada && pendente === pendenteLegado
+    const chaveStorage = legado
+      ? chaveLegada
+      : transferindo
+        ? chaveTransferencias
+        : chaveOperacoes
+    const armazenado = legado
+      ? registroLegado
+      : transferindo
+        ? registroTransferencias
+        : registroOperacoes
     const tentativa = pendente ?? {
       url,
       body,
@@ -388,6 +513,10 @@ function Conteudo({
     }
     const registro = JSON.stringify(tentativa)
     const entrega = /^\/api\/pedidos\/\d+\/entregas$/.test(tentativa.url)
+    const despacho = tentativa.url === "/api/estoque/transferencias/enviar"
+    const recebimento = /^\/api\/estoque\/transferencias\/\d+\/receber$/.test(
+      tentativa.url,
+    )
     const limparTentativa = () => {
       if (sessionStorage.getItem(chaveStorage) !== registro) return
       sessionStorage.removeItem(chaveStorage)
@@ -404,25 +533,36 @@ function Conteudo({
       return
     }
     trava.current = true
+    const controller = new AbortController()
+    envioAtivo.current = controller
     setOcupado(true)
     setErro("")
     try {
       const resposta = await requisitar(tentativa.url, {
         method: tentativa.metodo,
+        signal: controller.signal,
         headers: {
           "Content-Type": "application/json",
           "Idempotency-Key": tentativa.chave,
           ...tentativa.headers,
+          ...(transferindo && legado && { "X-Recuperar-Transferencia": "1" }),
         },
         body: JSON.stringify(tentativa.body),
       })
+      if (controller.signal.aborted) return
+      if ((despacho || recebimento) && resposta.status === 403)
+        setRevisao((r) => r + 1)
       const value = await lerRespostaOperacao(
         resposta,
         () => {
           limparTentativa()
           setRevisao((r) => r + 1)
         },
-        entrega && retomada,
+        transferindo && legado
+          ? "RECUPERACAO_INDISPONIVEL"
+          : retomada && (despacho || recebimento)
+            ? "TRANSFERENCIA_RECUSADA"
+            : entrega && retomada,
       )
       if (!resposta.ok) {
         throw new Error(
@@ -430,10 +570,23 @@ function Conteudo({
         )
       }
       limparTentativa()
+      if (controller.signal.aborted) return
+      if (tentativa.url === "/api/ordens-producao" && value.ordem?.id)
+        setOrdemCriada(value.ordem.id)
+      if (despacho) setVersaoEnvio((r) => r + 1)
+      if (
+        (despacho || recebimento) &&
+        Number.isInteger(value.data?.idTransferencia)
+      )
+        setConfirmacaoTransferencia({
+          id: value.data.idTransferencia,
+          recebida: recebimento,
+        })
       toast.success("Operação confirmada no banco.")
       if (entrega) setRevisaoEntrega((r) => r + 1)
       setRevisao((r) => r + 1)
     } catch (e) {
+      if (controller.signal.aborted) return
       setErro(
         e instanceof Error &&
           !(e instanceof TypeError || e instanceof SyntaxError)
@@ -441,11 +594,12 @@ function Conteudo({
           : "Resposta interrompida. Repita a mesma confirmação para evitar duplicidade.",
       )
     } finally {
+      envioAtivo.current = null
       trava.current = false
-      setOcupado(false)
+      if (!controller.signal.aborted) setOcupado(false)
     }
   }
-  const bloqueado = ocupado || !!pendente
+  const bloqueado = ocupado || !!pendenteOperacoes
   return (
     <div className="space-y-6">
       {origem === "PEDIDO" && (
@@ -480,21 +634,74 @@ function Conteudo({
           <AlertDescription>{erro || erroOpcoes}</AlertDescription>
         </Alert>
       )}
-      {pendente && (
+      {pendenteOperacoes && (
         <Alert>
           <AlertDescription>
-            Uma confirmação ficou sem resposta conclusiva. Os dados dessa
-            tentativa foram preservados.{" "}
+            Uma operação ficou sem resposta conclusiva.{" "}
             <Button
               disabled={ocupado}
               onClick={() =>
-                enviar(pendente.url, pendente.body, pendente.metodo)
+                enviar(
+                  pendenteOperacoes.url,
+                  pendenteOperacoes.body,
+                  pendenteOperacoes.metodo,
+                )
               }
             >
-              Repetir a mesma confirmação
+              Repetir a mesma operação
             </Button>
           </AlertDescription>
         </Alert>
+      )}
+      {pendenteTransferencia && origem === "RESERVAS" && (
+        <Alert>
+          <AlertDescription>
+            Uma transferência ficou sem resposta conclusiva. Os dados dessa
+            tentativa foram preservados.{" "}
+            {acessoRetomadaNegado ? (
+              "A edição de estoque é necessária para recuperar essa transferência."
+            ) : (
+              <Button
+                disabled={
+                  ocupado ||
+                  acessoRetomada.carregando ||
+                  !acessoRetomada.dados?.podeMovimentar
+                }
+                onClick={() =>
+                  enviar(
+                    pendenteTransferencia.url,
+                    pendenteTransferencia.body,
+                    pendenteTransferencia.metodo,
+                  )
+                }
+              >
+                {pendenteTransferencia === transferenciaLegada
+                  ? "Consultar confirmação antiga"
+                  : "Repetir a mesma confirmação"}
+              </Button>
+            )}
+            {acessoRetomada.erro && !acessoRetomadaNegado && (
+              <p role="alert">
+                {acessoRetomada.erro} Atualize os dados e tente novamente.
+              </p>
+            )}
+          </AlertDescription>
+        </Alert>
+      )}
+      {origem === "PRODUCAO" && (
+        <DocumentoOperacional
+          key={ordemCriada}
+          origem={origem}
+          ordemInicial={ordemCriada}
+          requisitar={requisitar}
+          revisao={revisao}
+          revisaoEntrega={revisaoEntrega}
+          aoAtualizar={() => setRevisao((r) => r + 1)}
+          opcoes={opcoes}
+          erroOpcoes={erroOpcoes}
+          bloqueado={bloqueado}
+          enviar={enviar}
+        />
       )}
       <Field>
         <FieldLabel htmlFor="busca-produto-operacao">
@@ -509,10 +716,10 @@ function Conteudo({
         />
       </Field>
       {!opcoes ? (
-        <Skeleton className="h-32 w-full" />
+        !erroOpcoes && <Skeleton className="h-32 w-full" />
       ) : (
         <>
-          {origem !== "RESERVAS" && (
+          {origem === "PEDIDO" && (
             <DocumentoOperacional
               key={origem}
               origem={origem}
@@ -536,8 +743,11 @@ function Conteudo({
               requisitar={requisitar}
               revisao={revisao}
               opcoes={opcoes}
-              bloqueado={bloqueado}
+              atualizandoOpcoes={atualizandoOpcoes}
+              bloqueado={ocupado || !!pendenteTransferencia}
               enviar={enviar}
+              confirmacao={confirmacaoTransferencia}
+              versaoEnvio={versaoEnvio}
             />
           )}
         </>
@@ -844,26 +1054,32 @@ function Reservas({
 
 function DocumentoOperacional({
   origem,
+  ordemInicial,
   requisitar,
   revisao,
   revisaoEntrega,
   aoAtualizar,
   opcoes,
+  erroOpcoes,
   bloqueado,
   enviar,
 }: {
   origem: Exclude<Origem, "RESERVAS">
+  ordemInicial?: number
   requisitar: Api
   revisao: number
   revisaoEntrega: number
   aoAtualizar: () => void
-  opcoes: Opcoes
+  opcoes: Opcoes | null
+  erroOpcoes?: string
   bloqueado: boolean
   enviar: Enviar
 }) {
   const [busca, setBusca] = useState("")
   const [pagina, setPagina] = useState(1)
-  const [escolhido, setId] = useState("")
+  const [escolhido, setId] = useState(ordemInicial?.toString() ?? "")
+  const [status, setStatus] = useState("")
+  const [repetirConsulta, setRepetirConsulta] = useState(0)
   const [revisaoCadastro, setRevisaoCadastro] = useState(0)
   const [planejamento, setPlanejamento] = useState<"novo" | Ordem | null>(null)
   const urlInicial = useSyncExternalStore(
@@ -884,15 +1100,23 @@ function DocumentoOperacional({
   const url =
     origem === "PEDIDO"
       ? `/api/pedidos?pagina=${pagina}&limite=25&busca=${encodeURIComponent(busca)}`
-      : `/api/ordens-producao?page=${pagina}&limit=25&busca=${encodeURIComponent(busca)}`
+      : `/api/ordens-producao/resumo?page=${pagina}&limit=25&busca=${encodeURIComponent(busca)}${status ? `&status=${status}` : ""}`
   const lista = useConsulta<{
     dados?: { idPedido: number; numero: string; status: string }[]
     paginacao?: { totalPaginas: number }
-    rows?: Documento[]
+    rows?: ResumoOrdem[]
     totalPages?: number
-  }>(url, requisitar, revisao + revisaoCadastro)
+  }>(url, requisitar, revisao + repetirConsulta + revisaoCadastro)
+  const cabecalho = useConsulta<{
+    ordem: OrdemCadastro
+    fluxoSnapshot?: { nome: string }
+  }>(
+    origem === "PRODUCAO" && id ? `/api/ordens-producao/${id}` : null,
+    requisitar,
+    revisao + revisaoCadastro,
+  )
   const detalhes = useConsulta<Pedido | Ordem>(
-    id
+    id && opcoes
       ? `/api/${origem === "PEDIDO" ? "pedidos" : "ordem_producao"}/${id}/operacao`
       : null,
     requisitar,
@@ -911,28 +1135,17 @@ function DocumentoOperacional({
       titulo={
         origem === "PEDIDO"
           ? "Confirmar pedido, reservar e entregar"
-          : "Registrar consumo e concluir produção"
+          : "Ordens de produção"
       }
     >
-      {origem === "PRODUCAO" && (
+      {origem === "PRODUCAO" && opcoes && (
         <div className="flex flex-wrap gap-2">
           <Button
             disabled={bloqueado || !opcoes.locais.length}
             onClick={() => setPlanejamento("novo")}
           >
-            Nova ordem
+            Nova ordem com número manual
           </Button>
-          {id &&
-            detalhes.dados &&
-            "ordem_producao_item" in detalhes.dados &&
-            detalhes.dados.ordem_producao_item.length > 0 && (
-              <CadastroOpApi
-                key={`editar:${id}:${revisao}:${revisaoCadastro}`}
-                id={id}
-                bloqueado={bloqueado}
-                aoSalvar={() => setRevisaoCadastro((r) => r + 1)}
-              />
-            )}
           {!opcoes.locais.length && (
             <p>Cadastre um local de estoque ativo para abrir a ordem.</p>
           )}
@@ -949,7 +1162,7 @@ function DocumentoOperacional({
             )}
         </div>
       )}
-      {planejamento && (
+      {planejamento && opcoes && (
         <FormularioPlanejamentoOP
           inicial={planejamento === "novo" ? undefined : planejamento}
           produtos={opcoes.produtos}
@@ -977,16 +1190,63 @@ function DocumentoOperacional({
           maxLength={50}
         />
       </Field>
-      {lista.erro && <p role="alert">{lista.erro}</p>}
-      <Seletor
-        titulo={origem === "PEDIDO" ? "Pedido" : "Ordem de produção"}
-        valor={id}
-        alterar={setId}
-        opcoes={rows.map((d) => ({
-          value: String(d.id),
-          label: `${d.numero} · ${d.status}`,
-        }))}
-      />
+      {origem === "PRODUCAO" && (
+        <Field>
+          <FieldLabel htmlFor="status-op">Situação</FieldLabel>
+          <NativeSelect
+            id="status-op"
+            value={status}
+            onChange={(e) => {
+              setStatus(e.target.value)
+              setPagina(1)
+            }}
+          >
+            <NativeSelectOption value="">Todas</NativeSelectOption>
+            {Object.entries(situacoesOrdem).map(([value, label]) => (
+              <NativeSelectOption key={value} value={value}>
+                {label}
+              </NativeSelectOption>
+            ))}
+          </NativeSelect>
+        </Field>
+      )}
+      {lista.carregando && <p role="status">Carregando documentos…</p>}
+      {lista.erro && !lista.carregando && (
+        <Alert variant="destructive">
+          <AlertDescription>
+            {lista.status === 403
+              ? "Sem acesso à listagem nesta empresa."
+              : lista.erro}
+            {lista.status !== 403 && (
+              <Button
+                variant="outline"
+                onClick={() => setRepetirConsulta((r) => r + 1)}
+              >
+                Tentar novamente
+              </Button>
+            )}
+          </AlertDescription>
+        </Alert>
+      )}
+      {origem === "PRODUCAO" ? (
+        lista.dados &&
+        !lista.carregando &&
+        (lista.dados.rows?.length ? (
+          <ListaOrdens ordens={lista.dados.rows} selecionar={setId} />
+        ) : (
+          <p>Nenhuma ordem de produção encontrada.</p>
+        ))
+      ) : (
+        <Seletor
+          titulo={origem === "PEDIDO" ? "Pedido" : "Ordem de produção"}
+          valor={id}
+          alterar={setId}
+          opcoes={rows.map((d) => ({
+            value: String(d.id),
+            label: `${d.numero} · ${d.status}`,
+          }))}
+        />
+      )}
       <div className="flex gap-3">
         <Button
           variant="outline"
@@ -999,35 +1259,265 @@ function DocumentoOperacional({
         <Button
           variant="outline"
           disabled={
+            lista.carregando ||
             pagina >=
-            (lista.dados?.totalPages ??
-              lista.dados?.paginacao?.totalPaginas ??
-              0)
+              (lista.dados?.totalPages ??
+                lista.dados?.paginacao?.totalPaginas ??
+                0)
           }
           onClick={() => setPagina((p) => p + 1)}
         >
           Próxima
         </Button>
       </div>
+      {origem === "PRODUCAO" && lista.status !== 401 && (
+        <CadastroOrdem
+          key={`cadastro:${id}`}
+          requisitar={requisitar}
+          ordem={cabecalho.dados?.ordem ?? null}
+          fluxo={cabecalho.dados?.fluxoSnapshot?.nome}
+          bloqueado={bloqueado || cabecalho.carregando}
+          revisaoDados={revisao}
+          enviar={enviar}
+        />
+      )}
+      {cabecalho.erro && (
+        <Alert variant="destructive">
+          <AlertDescription>{cabecalho.erro}</AlertDescription>
+        </Alert>
+      )}
+      {cabecalho.dados &&
+        ((!opcoes && erroOpcoes) || detalhes.status === 403) && (
+          <AcoesFluxoOrdem
+            ordem={cabecalho.dados.ordem}
+            comSnapshot={Boolean(cabecalho.dados.fluxoSnapshot)}
+            faltaDestino={cabecalho.dados.ordem.id_local_estoque === null}
+            podeConcluir={false}
+            bloqueado={bloqueado || cabecalho.carregando}
+            enviar={enviar}
+          />
+        )}
       {detalhes.erro && (
         <Alert variant="destructive">
           <AlertDescription>{detalhes.erro}</AlertDescription>
         </Alert>
       )}
-      {id && detalhes.dados && (
-        <DetalheDocumento
-          requisitar={requisitar}
-          revisao={revisao}
-          revisaoEntrega={revisaoEntrega}
-          key={id}
-          origem={origem}
-          documento={detalhes.dados}
-          opcoes={opcoes}
-          bloqueado={bloqueado}
-          enviar={enviar}
-        />
-      )}
+      {id &&
+        detalhes.dados &&
+        opcoes &&
+        (origem === "PEDIDO" || cabecalho.dados) && (
+          <DetalheDocumento
+            requisitar={requisitar}
+            revisao={revisao}
+            revisaoEntrega={revisaoEntrega}
+            key={`detalhe:${id}`}
+            origem={origem}
+            documento={detalhes.dados}
+            opcoes={opcoes}
+            bloqueado={bloqueado || detalhes.carregando || cabecalho.carregando}
+            enviar={enviar}
+            comSnapshot={Boolean(cabecalho.dados?.fluxoSnapshot)}
+          />
+        )}
     </Caixa>
+  )
+}
+
+const situacoesOrdem: Record<string, string> = {
+  PLANEJADA: "Planejada",
+  AGUARDANDO_MATERIAL: "Aguardando material",
+  LIBERADA: "Liberada",
+  EM_PRODUCAO: "Em produção",
+  PAUSADA: "Pausada",
+  CONCLUIDA: "Concluída",
+  CANCELADA: "Cancelada",
+}
+
+function ListaOrdens({
+  ordens,
+  selecionar,
+}: {
+  ordens: ResumoOrdem[]
+  selecionar: (id: string) => void
+}) {
+  return (
+    <Table>
+      <TableHeader>
+        <TableRow>
+          <TableHead>Ordem</TableHead>
+          <TableHead>Produto e variação</TableHead>
+          <TableHead>Planejada</TableHead>
+          <TableHead>Produzida por item</TableHead>
+          <TableHead>Situação</TableHead>
+          <TableHead>Etapa</TableHead>
+          <TableHead>Previsão</TableHead>
+        </TableRow>
+      </TableHeader>
+      <TableBody>
+        {ordens.map((ordem) => (
+          <TableRow key={ordem.id}>
+            <TableCell>
+              <Button
+                variant="link"
+                className="px-0"
+                onClick={() => selecionar(String(ordem.id))}
+              >
+                {ordem.numero}
+              </Button>
+            </TableCell>
+            <TableCell>
+              {ordem.itens.map((item) => (
+                <div key={item.id}>
+                  {[
+                    item.produtos.nome,
+                    item.cores?.nome,
+                    item.tamanhos?.nome ?? item.tamanhoLegado,
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")}
+                </div>
+              ))}
+            </TableCell>
+            <TableCell>
+              {formatarQuantidade(ordem.quantidade_planejada)}
+            </TableCell>
+            <TableCell>
+              {ordem.itens.map((item) => (
+                <div key={item.id}>
+                  {formatarQuantidade(item.quantidade_produzida)}
+                </div>
+              ))}
+            </TableCell>
+            <TableCell>
+              {situacoesOrdem[ordem.status] ?? ordem.status}
+            </TableCell>
+            <TableCell>
+              {ordem.etapaAtual
+                ? `${ordem.etapaAtual.ordem} · ${ordem.etapaAtual.setores.nome}`
+                : (ordem.setorAtual ?? "—")}
+            </TableCell>
+            <TableCell>
+              {rotuloData(ordem.data_previsao?.slice(0, 10) ?? "")}
+            </TableCell>
+          </TableRow>
+        ))}
+      </TableBody>
+    </Table>
+  )
+}
+
+function temProximoSetor(ordem: DadosOrdem) {
+  const etapas = ordem.ordem_producao_fluxo_setor
+  const atual = etapas.findIndex((etapa) => etapa.id_setor === ordem.id_setor)
+  return atual >= 0 && atual < etapas.length - 1
+}
+
+function AcoesFluxoOrdem({
+  ordem,
+  comSnapshot,
+  faltaDestino,
+  podeConcluir,
+  bloqueado,
+  setores,
+  enviar,
+}: {
+  ordem: DadosOrdem
+  comSnapshot: boolean
+  faltaDestino: boolean
+  podeConcluir: boolean
+  bloqueado: boolean
+  setores?: Opcoes["setores"]
+  enviar: Enviar
+}) {
+  const podeAvancarLegado = !comSnapshot && temProximoSetor(ordem)
+  return (
+    <>
+      <div className="flex flex-wrap gap-2">
+        {(
+          [
+            ["Liberar OP", ["PLANEJADA", "AGUARDANDO_MATERIAL"], "LIBERADA"],
+            [
+              "Aguardar material",
+              ["PLANEJADA", "LIBERADA"],
+              "AGUARDANDO_MATERIAL",
+            ],
+            ["Iniciar OP", comSnapshot ? [] : ["LIBERADA"], "EM_PRODUCAO"],
+            [
+              "Avançar para o próximo setor",
+              podeAvancarLegado ? ["EM_PRODUCAO"] : [],
+              "EM_PRODUCAO",
+            ],
+            ["Pausar OP", ["EM_PRODUCAO"], "PAUSADA"],
+            ["Retomar OP", ["PAUSADA"], "EM_PRODUCAO"],
+          ] satisfies [string, string[], string][]
+        )
+          .filter(([, origens]) => origens.includes(ordem.status))
+          .map(([rotulo, , destino]) => (
+            <Button
+              key={rotulo}
+              variant="outline"
+              disabled={
+                bloqueado ||
+                (faltaDestino &&
+                  (destino === "LIBERADA" ||
+                    (ordem.status === "LIBERADA" && destino === "EM_PRODUCAO")))
+              }
+              onClick={() =>
+                enviar(`/api/ordens-producao/${ordem.id}/avancar`, {
+                  statusEsperado: ordem.status,
+                  setorEsperado: ordem.id_setor,
+                  statusDestino: destino,
+                })
+              }
+            >
+              {rotulo}
+            </Button>
+          ))}
+      </div>
+      <h3 className="font-semibold">Etapas da produção</h3>
+      {ordem.ordem_producao_fluxo_setor.map((etapa) => (
+        <div key={etapa.id} className="flex flex-wrap items-center gap-3">
+          <span>
+            {etapa.ordem} ·{" "}
+            {setores?.find((s) => s.id === etapa.id_setor)?.nome ??
+              `Setor ${etapa.id_setor}`}{" "}
+            · {etapa.status}
+          </span>
+          {comSnapshot && etapa.status !== "CONCLUIDA" && (
+            <Button
+              variant="outline"
+              disabled={
+                bloqueado ||
+                (faltaDestino && etapa.status === "PENDENTE") ||
+                (ordem.status !== "EM_PRODUCAO" &&
+                  !(
+                    ordem.status === "LIBERADA" && etapa.status === "PENDENTE"
+                  )) ||
+                etapa.id !==
+                  ordem.ordem_producao_fluxo_setor.find(
+                    (e) => e.status !== "CONCLUIDA",
+                  )?.id ||
+                (etapa.id === ordem.ordem_producao_fluxo_setor.at(-1)?.id &&
+                  etapa.status === "EM_PRODUCAO" &&
+                  !podeConcluir)
+              }
+              onClick={() =>
+                enviar(
+                  `/api/ordens-producao/${ordem.id}/etapas/${etapa.status === "PENDENTE" ? "iniciar" : "concluir"}`,
+                  { etapaId: etapa.id },
+                )
+              }
+            >
+              {etapa.status === "PENDENTE"
+                ? "Iniciar etapa"
+                : etapa.id === ordem.ordem_producao_fluxo_setor.at(-1)?.id
+                  ? "Concluir última etapa e encerrar OP"
+                  : "Concluir etapa"}
+            </Button>
+          )}
+        </div>
+      ))}
+    </>
   )
 }
 
@@ -1040,6 +1530,7 @@ function DetalheDocumento({
   opcoes,
   bloqueado,
   enviar,
+  comSnapshot,
 }: {
   requisitar: Api
   revisao: number
@@ -1049,6 +1540,7 @@ function DetalheDocumento({
   opcoes: Opcoes
   bloqueado: boolean
   enviar: Enviar
+  comSnapshot: boolean
 }) {
   const [item, setItem] = useState("")
   const [local, setLocal] = useState("")
@@ -1236,6 +1728,57 @@ function DetalheDocumento({
       <p className="font-semibold">
         {documento.numero} · {documento.status}
       </p>
+      {pedido && (
+        <section
+          className="space-y-2 rounded-lg border p-4"
+          aria-label="Endereço e contatos da entrega"
+        >
+          <h3 className="font-semibold">Entrega e contatos do cliente</h3>
+          <p className="text-sm">
+            {[
+              pedido.destinatario,
+              pedido.endereco_entrega,
+              pedido.numero_entrega,
+              pedido.complemento_entrega,
+              pedido.bairro_entrega,
+              pedido.cidade_entrega,
+              pedido.estado_entrega,
+              pedido.cep_entrega,
+            ]
+              .filter(Boolean)
+              .join(", ") || "Endereço não informado no pedido."}
+          </p>
+          {pedido.referencia_entrega && (
+            <p className="text-sm text-muted-foreground">
+              Referência: {pedido.referencia_entrega}
+            </p>
+          )}
+          <ul className="flex flex-wrap gap-x-4 gap-y-1 text-sm text-muted-foreground">
+            {(pedido.contatosCliente.length
+              ? pedido.contatosCliente
+              : pedido.telefone_entrega
+                ? [
+                    {
+                      tipo: "TELEFONE",
+                      valor: pedido.telefone_entrega,
+                      descricao: null,
+                      principal: false,
+                    },
+                  ]
+                : []
+            ).map((contato, index) => (
+              <li key={`${contato.tipo}-${index}`}>
+                {contato.tipo}: {contato.valor}
+                {contato.descricao ? ` · ${contato.descricao}` : ""}
+                {contato.principal ? " · principal" : ""}
+              </li>
+            ))}
+            {!pedido.contatosCliente.length && !pedido.telefone_entrega && (
+              <li>Nenhum contato cadastrado.</li>
+            )}
+          </ul>
+        </section>
+      )}
       {pedido && (
         <Table>
           <TableHeader>
@@ -1557,48 +2100,15 @@ function DetalheDocumento({
                 </fieldset>
               </form>
             )}
-          <div className="flex flex-wrap gap-2">
-            {ordem.status === "AGUARDANDO_MATERIAL" && (
-              <Button
-                variant="outline"
-                disabled={bloqueado || faltaDestino}
-                onClick={() =>
-                  enviar(`/api/ordens-producao/${ordem.id}/avancar`, {
-                    statusEsperado: ordem.status,
-                    setorEsperado: ordem.id_setor,
-                    statusDestino: "LIBERADA",
-                  })
-                }
-              >
-                Avançar OP para liberada
-              </Button>
-            )}
-            {(["liberar", "iniciar", "pausar", "retomar"] as const).map(
-              (acao) => (
-                <Button
-                  key={acao}
-                  variant="outline"
-                  disabled={
-                    bloqueado ||
-                    (faltaDestino &&
-                      (acao === "liberar" || acao === "iniciar")) ||
-                    ordem.status !==
-                      {
-                        liberar: "PLANEJADA",
-                        iniciar: "LIBERADA",
-                        pausar: "EM_PRODUCAO",
-                        retomar: "PAUSADA",
-                      }[acao]
-                  }
-                  onClick={() =>
-                    enviar(`/api/ordem_producao/${ordem.id}/${acao}`, {})
-                  }
-                >
-                  {acao[0].toUpperCase() + acao.slice(1)} OP
-                </Button>
-              ),
-            )}
-          </div>
+          <AcoesFluxoOrdem
+            ordem={ordem}
+            comSnapshot={comSnapshot}
+            faltaDestino={faltaDestino}
+            podeConcluir={podeConcluir}
+            bloqueado={bloqueado}
+            setores={opcoes.setores}
+            enviar={enviar}
+          />
           <h3 className="font-semibold">Consumo real dos materiais</h3>
           <p>
             Para encerrar um consumo integral já registrado, selecione a reserva
@@ -1695,44 +2205,6 @@ function DetalheDocumento({
               </Button>
             </fieldset>
           </form>
-          <h3 className="font-semibold">Etapas da produção</h3>
-          {ordem.ordem_producao_fluxo_setor.map((etapa) => (
-            <div key={etapa.id} className="flex flex-wrap items-center gap-3">
-              <span>
-                {etapa.ordem} ·{" "}
-                {opcoes.setores.find((s) => s.id === etapa.id_setor)?.nome ??
-                  "Setor"}{" "}
-                · {etapa.status}
-              </span>
-              {etapa.status !== "CONCLUIDA" && (
-                <Button
-                  variant="outline"
-                  disabled={
-                    bloqueado ||
-                    (faltaDestino && etapa.status === "PENDENTE") ||
-                    ordem.status !== "EM_PRODUCAO" ||
-                    etapa.id !==
-                      ordem.ordem_producao_fluxo_setor.find(
-                        (e) => e.status !== "CONCLUIDA",
-                      )?.id ||
-                    (etapa.id === ordem.ordem_producao_fluxo_setor.at(-1)?.id &&
-                      etapa.status === "EM_PRODUCAO" &&
-                      !podeConcluir)
-                  }
-                  onClick={() =>
-                    enviar(
-                      `/api/ordem_producao/${ordem.id}/etapas/${etapa.id}/${etapa.status === "PENDENTE" ? "iniciar" : "concluir"}`,
-                      {},
-                    )
-                  }
-                >
-                  {etapa.status === "PENDENTE"
-                    ? "Iniciar etapa"
-                    : "Concluir etapa"}
-                </Button>
-              )}
-            </div>
-          ))}
           <h3 className="font-semibold">
             Produção efetiva e entrada de produtos prontos
           </h3>
@@ -1764,7 +2236,7 @@ function DetalheDocumento({
                 disabled={
                   bloqueado ||
                   ordem.status !== "EM_PRODUCAO" ||
-                  (ordem.ordem_producao_fluxo_setor.length > 0 &&
+                  (comSnapshot &&
                     ordem.ordem_producao_fluxo_setor.at(-1)?.status !==
                       "EM_PRODUCAO")
                 }
@@ -1784,14 +2256,19 @@ function DetalheDocumento({
             produzidos entram no local da fábrica. Consumos pendentes impedem a
             confirmação.
           </p>
-          <Button
-            disabled={bloqueado || !podeConcluir}
-            onClick={() =>
-              enviar(`/api/ordem_producao/${ordem.id}/concluir`, {})
-            }
-          >
-            Concluir OP e registrar entrada na fábrica
-          </Button>
+          {!comSnapshot && (
+            <Button
+              disabled={bloqueado || !podeConcluir || temProximoSetor(ordem)}
+              onClick={() =>
+                enviar(`/api/ordens-producao/${ordem.id}/encerrar`, {
+                  statusEsperado: ordem.status,
+                  setorEsperado: ordem.id_setor,
+                })
+              }
+            >
+              Encerrar OP e registrar entrada na fábrica
+            </Button>
+          )}
         </>
       )}
     </div>
@@ -1882,15 +2359,357 @@ function FecharPedido({
   )
 }
 
+type Transferencia = {
+  id: number
+  id_produto: number
+  id_variacao: number | null
+  quantidade: string
+  status: "ENVIADA" | "RECEBIDA"
+  produto: { nome: string; unidade: string } | null
+  variacao: { cor: string | null; tamanho: string | null } | null
+  origem: { local: string; setor: string | null }
+  destino: { local: string; setor: string | null }
+  data_envio: string
+  data_recebimento: string | null
+  enviadoPor: string
+  recebidoPor: string | null
+}
+
+type ConfirmacaoTransferencia = { id: number; recebida: boolean }
+
+function identificacaoVariacao(r: Transferencia) {
+  if (r.id_variacao === null) return "Sem variação"
+  const dimensoes = [r.variacao?.cor, r.variacao?.tamanho].filter(Boolean)
+  return dimensoes.join(" / ") || `Variação #${r.id_variacao}`
+}
+
+function localESetor(posicao: Transferencia["origem"]) {
+  return [posicao.local, posicao.setor].filter(Boolean).join(" · ")
+}
+
 function Transferencias({
   requisitar,
   revisao,
   opcoes,
+  atualizandoOpcoes,
   bloqueado,
   enviar,
+  confirmacao,
+  versaoEnvio,
 }: {
   requisitar: Api
   revisao: number
+  opcoes: Opcoes
+  atualizandoOpcoes: boolean
+  bloqueado: boolean
+  enviar: Enviar
+  confirmacao: ConfirmacaoTransferencia | null
+  versaoEnvio: number
+}) {
+  const [pagina, setPagina] = useState(1)
+  const [status, setStatus] = useState("")
+  const [destino, setDestino] = useState("")
+  const [idFiltro, setIdFiltro] = useState<number | null>(null)
+  const [conferencia, setConferencia] = useState<Transferencia | null>(null)
+  const [contagem, setContagem] = useState("")
+  const params = new URLSearchParams({
+    pagina: String(pagina),
+    limite: "25",
+    ...(idFiltro
+      ? { idTransferencia: String(idFiltro) }
+      : {
+          ...(status && { status }),
+          ...(destino && { idLocalDestino: destino }),
+        }),
+  })
+  const consulta = useConsulta<{
+    dados: Transferencia[]
+    totalPaginas: number
+    podeMovimentar: boolean
+  }>(`/api/estoque/transferencias?${params}`, requisitar, revisao, true)
+  const historico =
+    !consulta.carregando && !consulta.erro ? consulta.dados : null
+  const podeMovimentar = consulta.dados?.podeMovimentar === true
+  const indisponivel = bloqueado || !historico?.podeMovimentar
+  const contada = receberTransferenciaSchema.safeParse({
+    quantidade: contagem.trim().replace(",", "."),
+  })
+  const diferenca =
+    conferencia && contada.success
+      ? milesimos(contada.data.quantidade) - milesimos(conferencia.quantidade)
+      : null
+
+  return (
+    <Caixa titulo="Transferência física entre fábrica e loja">
+      <p className="text-sm text-muted-foreground">
+        O envio baixa a origem. As peças entram na loja após a conferência
+        integral.
+      </p>
+      {podeMovimentar && (
+        <FormularioTransferencia
+          key={versaoEnvio}
+          opcoes={opcoes}
+          bloqueado={indisponivel || atualizandoOpcoes}
+          enviar={enviar}
+        />
+      )}
+      {historico && !historico.podeMovimentar && (
+        <p>
+          Você pode consultar as transferências. Enviar e receber exigem edição
+          de estoque.
+        </p>
+      )}
+      {confirmacao && (
+        <Alert>
+          <AlertDescription>
+            {confirmacao.recebida
+              ? `Transferência #${confirmacao.id} recebida no destino`
+              : `Envio da transferência #${confirmacao.id} confirmado`}
+            .
+            <Button
+              type="button"
+              variant="link"
+              onClick={() => {
+                setIdFiltro(confirmacao.id)
+                setPagina(1)
+              }}
+            >
+              Ver transferência #{confirmacao.id}
+            </Button>
+          </AlertDescription>
+        </Alert>
+      )}
+      <h3 className="text-base font-semibold">Histórico de transferências</h3>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <Field>
+          <FieldLabel htmlFor="transferencias-situacao">Situação</FieldLabel>
+          <NativeSelect
+            id="transferencias-situacao"
+            value={status}
+            onChange={(e) => {
+              setStatus(e.target.value)
+              setIdFiltro(null)
+              setPagina(1)
+            }}
+          >
+            <NativeSelectOption value="">Todas</NativeSelectOption>
+            <NativeSelectOption value="ENVIADA">Em trânsito</NativeSelectOption>
+            <NativeSelectOption value="RECEBIDA">Recebidas</NativeSelectOption>
+          </NativeSelect>
+        </Field>
+        <Field>
+          <FieldLabel htmlFor="transferencias-destino">
+            Filtrar por destino
+          </FieldLabel>
+          <NativeSelect
+            id="transferencias-destino"
+            value={destino}
+            onChange={(e) => {
+              setDestino(e.target.value)
+              setIdFiltro(null)
+              setPagina(1)
+            }}
+          >
+            <NativeSelectOption value="">Todos os destinos</NativeSelectOption>
+            {opcoes.locais.map((p) => (
+              <NativeSelectOption key={p.id} value={p.id}>
+                {p.nome}
+              </NativeSelectOption>
+            ))}
+          </NativeSelect>
+        </Field>
+      </div>
+      {idFiltro !== null && (
+        <Button
+          type="button"
+          variant="outline"
+          onClick={() => {
+            setIdFiltro(null)
+            setDestino("")
+            setStatus("")
+            setPagina(1)
+          }}
+        >
+          Limpar filtro de transferência #{idFiltro}
+        </Button>
+      )}
+      {consulta.carregando && <p role="status">Carregando transferências…</p>}
+      {consulta.erro && <p role="alert">{consulta.erro}</p>}
+      {historico &&
+        (historico.dados.length === 0 ? (
+          <p>Nenhuma transferência encontrada para os filtros selecionados.</p>
+        ) : (
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>Produto e variação</TableHead>
+                <TableHead>Origem → destino</TableHead>
+                <TableHead>Quantidade e situação</TableHead>
+                <TableHead>Conferência</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {historico.dados.map((r) => (
+                <TableRow key={r.id}>
+                  <TableCell>
+                    <p>
+                      #{r.id} · {r.produto?.nome ?? `Produto #${r.id_produto}`}
+                    </p>
+                    <p className="text-muted-foreground">
+                      {identificacaoVariacao(r)}
+                    </p>
+                  </TableCell>
+                  <TableCell>
+                    {localESetor(r.origem)} → {localESetor(r.destino)}
+                  </TableCell>
+                  <TableCell>
+                    <p>
+                      {formatarMilesimos(milesimos(r.quantidade))}{" "}
+                      {r.produto?.unidade} ·{" "}
+                      {r.status === "ENVIADA" ? "Em trânsito" : "Recebida"}
+                    </p>
+                    <p className="text-muted-foreground">
+                      Enviada por {r.enviadoPor} em{" "}
+                      {formatarDataHora(new Date(r.data_envio))}
+                    </p>
+                    {r.data_recebimento && (
+                      <p className="text-muted-foreground">
+                        Entrada em{" "}
+                        {formatarDataHora(new Date(r.data_recebimento))}
+                        {r.recebidoPor && ` · ${r.recebidoPor}`}
+                      </p>
+                    )}
+                  </TableCell>
+                  <TableCell>
+                    {r.status === "ENVIADA" && podeMovimentar && (
+                      <Button
+                        type="button"
+                        disabled={indisponivel}
+                        onClick={() => {
+                          setConferencia(r)
+                          setContagem("")
+                        }}
+                      >
+                        Conferir chegada
+                      </Button>
+                    )}
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        ))}
+      {historico && (pagina > 1 || historico.totalPaginas > 1) && (
+        <div className="flex items-center gap-3">
+          <Button
+            type="button"
+            variant="outline"
+            disabled={pagina <= 1}
+            onClick={() => setPagina((p) => p - 1)}
+          >
+            Anterior
+          </Button>
+          <span>Página {pagina}</span>
+          <Button
+            type="button"
+            variant="outline"
+            disabled={pagina >= historico.totalPaginas}
+            onClick={() => setPagina((p) => p + 1)}
+          >
+            Próxima
+          </Button>
+        </div>
+      )}
+      <Dialog
+        open={conferencia !== null}
+        onOpenChange={(aberto) => {
+          if (!aberto) setConferencia(null)
+        }}
+      >
+        {conferencia && (
+          <DialogContent>
+            <DialogHeader>
+              <DialogTitle>
+                Conferir transferência #{conferencia.id}
+              </DialogTitle>
+              <DialogDescription>
+                Informe a quantidade que chegou fisicamente ao destino.
+              </DialogDescription>
+            </DialogHeader>
+            <p>
+              {conferencia.produto?.nome ??
+                `Produto #${conferencia.id_produto}`}{" "}
+              · {identificacaoVariacao(conferencia)}
+            </p>
+            <p>
+              {localESetor(conferencia.origem)} →{" "}
+              {localESetor(conferencia.destino)}
+            </p>
+            <p>
+              Esperado: {formatarMilesimos(milesimos(conferencia.quantidade))}{" "}
+              {conferencia.produto?.unidade}
+            </p>
+            <form
+              className="space-y-3"
+              onSubmit={(e) => {
+                e.preventDefault()
+                if (indisponivel || diferenca !== zero || !contada.success)
+                  return
+                const id = conferencia.id
+                setConferencia(null)
+                void enviar(
+                  `/api/estoque/transferencias/${id}/receber`,
+                  contada.data,
+                )
+              }}
+            >
+              <Field>
+                <FieldLabel htmlFor="transferencia-contagem">
+                  Quantidade contada
+                </FieldLabel>
+                <Input
+                  id="transferencia-contagem"
+                  inputMode="decimal"
+                  value={contagem}
+                  onChange={(e) => setContagem(e.target.value)}
+                  disabled={indisponivel}
+                  required
+                />
+              </Field>
+              {contagem && !contada.success && (
+                <p role="alert">
+                  Informe uma quantidade válida com até três casas decimais.
+                </p>
+              )}
+              {diferenca !== null && diferenca !== zero && (
+                <p role="alert">
+                  Diferença: {formatarMilesimos(diferenca)}{" "}
+                  {conferencia.produto?.unidade}. A transferência continua em
+                  trânsito. Confira novamente ou siga o procedimento de
+                  regularização da equipe.
+                </p>
+              )}
+              <DialogFooter>
+                <Button
+                  type="submit"
+                  disabled={indisponivel || diferenca !== zero}
+                >
+                  Confirmar recebimento no destino
+                </Button>
+              </DialogFooter>
+            </form>
+          </DialogContent>
+        )}
+      </Dialog>
+    </Caixa>
+  )
+}
+
+function FormularioTransferencia({
+  opcoes,
+  bloqueado,
+  enviar,
+}: {
   opcoes: Opcoes
   bloqueado: boolean
   enviar: Enviar
@@ -1900,89 +2719,130 @@ function Transferencias({
   const [origem, setOrigem] = useState("")
   const [destino, setDestino] = useState("")
   const [setor, setSetor] = useState("")
-  const [pagina, setPagina] = useState(1)
+  const [quantidade, setQuantidade] = useState("")
+  const [observacao, setObservacao] = useState("")
+  const [confirmar, setConfirmar] = useState(false)
   const item = opcoes.produtos.find((p) => p.id === Number(produto))
-  const posicao = item?.estoque.find(
-    (p) => p.id_local_estoque === Number(origem),
+  const variante = item?.produto_variacoes.find(
+    (v) => v.id === Number(variacao),
   )
-  const consulta = useConsulta<{
-    dados: {
-      id: number
-      id_produto: number
-      id_variacao: number | null
-      id_local_origem: number
-      id_local_destino: number
-      quantidade: string
-      status: string
-    }[]
-    totalPaginas: number
-  }>(
-    `/api/estoque/transferencias?pagina=${pagina}&limite=25`,
-    requisitar,
-    revisao,
+  const posicoes = (item?.estoque ?? []).filter(
+    (p) =>
+      opcoes.locais.some((l) => l.id === p.id_local_estoque) &&
+      opcoes.setores.some((s) => s.id === p.id_setor),
   )
+  const chavePosicao = (p: Produto["estoque"][number]) =>
+    `${p.id_local_estoque}:${p.id_setor}`
+  const posicao = posicoes.find((p) => chavePosicao(p) === origem)
+  const localOrigem = opcoes.locais.find(
+    (p) => p.id === posicao?.id_local_estoque,
+  )
+  const setorOrigem = opcoes.setores.find((s) => s.id === posicao?.id_setor)
+  const destinos = opcoes.locais.filter(
+    (p) => p.id !== posicao?.id_local_estoque,
+  )
+  const localDestino = destinos.find((p) => p.id === Number(destino))
+  const setoresDestino = opcoes.setores.filter(
+    (s) =>
+      localDestino &&
+      !(item?.estoque ?? []).some(
+        (p) =>
+          (p.id_setor === s.id) !== (p.id_local_estoque === localDestino.id),
+      ),
+  )
+  const setorDestino = setoresDestino.find((s) => s.id === Number(setor))
+  const saldo = posicao && saldoTransferivel(posicao, variante?.id)
+  const qtd = quantidadeOperacional.safeParse(
+    quantidade.trim().replace(",", "."),
+  )
+  const permiteVariacao =
+    !item?.possui_grade || !!variante || variacao === "sem-variacao"
+  const input =
+    item &&
+    posicao &&
+    localDestino &&
+    setorDestino &&
+    permiteVariacao &&
+    saldo &&
+    qtd.success &&
+    milesimos(qtd.data) <= saldo.disponivel &&
+    observacao.trim()
+      ? {
+          idProduto: item.id,
+          ...(variante && { idVariacao: variante.id }),
+          idLocalOrigem: posicao.id_local_estoque,
+          idSetorOrigem: posicao.id_setor,
+          idLocalDestino: localDestino.id,
+          idSetorDestino: setorDestino.id,
+          quantidade: qtd.data,
+          observacao: observacao.trim(),
+        }
+      : null
+
   return (
-    <Caixa titulo="Transferência física entre fábrica e loja">
+    <>
       <form
         onSubmit={(e) => {
           e.preventDefault()
-          const fd = new FormData(e.currentTarget)
-          void enviar("/api/estoque/transferencias/enviar", {
-            idProduto: Number(produto),
-            ...(variacao ? { idVariacao: Number(variacao) } : {}),
-            idLocalOrigem: Number(origem),
-            idSetorOrigem: posicao?.id_setor,
-            idLocalDestino: Number(destino),
-            idSetorDestino: Number(setor),
-            quantidade: String(fd.get("transferir-quantidade")).replace(
-              ",",
-              ".",
-            ),
-            observacao: fd.get("transferir-observacao"),
-          })
+          if (input && !bloqueado) setConfirmar(true)
         }}
       >
         <fieldset disabled={bloqueado} className="grid gap-3 sm:grid-cols-2">
           <Seletor
-            titulo="Produto"
+            titulo="Produto para enviar"
             valor={produto}
             alterar={(v) => {
               setProduto(v)
-              setOrigem("")
               setVariacao("")
+              setOrigem("")
+              setDestino("")
+              setSetor("")
             }}
             opcoes={opcoes.produtos.map((p) => ({
               value: String(p.id),
               label: `${p.nome} · ${p.unidade}`,
             }))}
           />
-          {item?.produto_variacoes.length ? (
+          {item?.possui_grade && (
             <Seletor
-              titulo="Variação"
+              titulo="Variação do envio"
               valor={variacao}
-              alterar={setVariacao}
-              opcoes={item.produto_variacoes.map((v) => ({
-                value: String(v.id),
-                label: grade(v),
-              }))}
+              alterar={(v) => {
+                setVariacao(v)
+                setOrigem("")
+              }}
+              opcoes={[
+                ...item.produto_variacoes.map((v) => ({
+                  value: String(v.id),
+                  label: grade(v),
+                })),
+                { value: "sem-variacao", label: "Saldo sem variação" },
+              ]}
             />
-          ) : null}
+          )}
           <Seletor
-            titulo="Local de origem"
+            titulo="Posição de origem"
             valor={origem}
-            alterar={setOrigem}
-            opcoes={(item?.estoque ?? []).map((p) => ({
-              value: String(p.id_local_estoque),
-              label:
-                opcoes.locais.find((l) => l.id === p.id_local_estoque)?.nome ??
-                String(p.id_local_estoque),
+            alterar={(v) => {
+              setOrigem(v)
+              if (v.split(":")[0] === destino) {
+                setDestino("")
+                setSetor("")
+              }
+            }}
+            opcoes={posicoes.map((p) => ({
+              value: chavePosicao(p),
+              label: `${opcoes.locais.find((l) => l.id === p.id_local_estoque)?.nome} · ${opcoes.setores.find((s) => s.id === p.id_setor)?.nome}`,
             }))}
           />
           <Seletor
             titulo="Local de destino"
             valor={destino}
-            alterar={setDestino}
-            opcoes={opcoes.locais.map((p) => ({
+            alterar={(v) => {
+              setDestino(v)
+              setSetor("")
+            }}
+            opcoes={destinos.map((p) => ({
               value: String(p.id),
               label: p.nome,
             }))}
@@ -1991,94 +2851,98 @@ function Transferencias({
             titulo="Setor de destino"
             valor={setor}
             alterar={setSetor}
-            opcoes={opcoes.setores.map((p) => ({
+            opcoes={setoresDestino.map((p) => ({
               value: String(p.id),
               label: p.nome,
             }))}
           />
-          <Campo nome="transferir-quantidade" titulo="Quantidade enviada" />
-          <Campo nome="transferir-observacao" titulo="Motivo do envio" />
-          <p>
-            A saída ocorre no envio. O destino recebe saldo somente após a
-            confirmação física abaixo.
-          </p>
-          <Button type="submit" disabled={!posicao || !destino || !setor}>
-            Confirmar envio físico
+          {saldo && permiteVariacao && (
+            <p className="self-end">
+              Físico: {formatarMilesimos(saldo.fisico)} · Reservado:{" "}
+              {formatarMilesimos(saldo.reservado)} · Disponível:{" "}
+              {formatarMilesimos(saldo.disponivel)} {item?.unidade}
+            </p>
+          )}
+          <Field>
+            <FieldLabel htmlFor="transferir-quantidade">
+              Quantidade enviada
+            </FieldLabel>
+            <Input
+              id="transferir-quantidade"
+              inputMode="decimal"
+              value={quantidade}
+              required
+              onChange={(e) => setQuantidade(e.target.value)}
+            />
+          </Field>
+          <Field>
+            <FieldLabel htmlFor="transferir-observacao">
+              Motivo do envio
+            </FieldLabel>
+            <Input
+              id="transferir-observacao"
+              maxLength={255}
+              value={observacao}
+              required
+              onChange={(e) => setObservacao(e.target.value)}
+            />
+          </Field>
+          {quantidade && !qtd.success && (
+            <p role="alert">
+              Informe uma quantidade positiva com até três casas decimais.
+            </p>
+          )}
+          {saldo &&
+            qtd.success &&
+            permiteVariacao &&
+            milesimos(qtd.data) > saldo.disponivel && (
+              <p role="alert">
+                Quantidade maior que o saldo disponível dessa posição e
+                variação.
+              </p>
+            )}
+          <Button type="submit" disabled={!input || bloqueado}>
+            Revisar envio
           </Button>
         </fieldset>
       </form>
-      {consulta.erro && <p role="alert">{consulta.erro}</p>}
-      {consulta.dados && (
-        <>
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Produto / transferência</TableHead>
-                <TableHead>Origem → destino</TableHead>
-                <TableHead>Quantidade / situação</TableHead>
-                <TableHead>Confirmação física</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {consulta.dados.dados.map((r) => (
-                <TableRow key={r.id}>
-                  <TableCell>
-                    {opcoes.produtos.find((p) => p.id === r.id_produto)?.nome ??
-                      `Produto ${r.id_produto}`}{" "}
-                    · #{r.id}
-                  </TableCell>
-                  <TableCell>
-                    {
-                      opcoes.locais.find((l) => l.id === r.id_local_origem)
-                        ?.nome
-                    }{" "}
-                    →{" "}
-                    {
-                      opcoes.locais.find((l) => l.id === r.id_local_destino)
-                        ?.nome
-                    }
-                  </TableCell>
-                  <TableCell>
-                    {formatarQuantidade(r.quantidade)} · {r.status}
-                  </TableCell>
-                  <TableCell>
-                    {r.status === "ENVIADA" && (
-                      <Button
-                        disabled={bloqueado}
-                        onClick={() =>
-                          enviar(
-                            `/api/estoque/transferencias/${r.id}/receber`,
-                            {},
-                          )
-                        }
-                      >
-                        Confirmar recebimento no destino
-                      </Button>
-                    )}
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-          <div className="flex gap-3">
+      <Dialog open={confirmar} onOpenChange={setConfirmar}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Confirmar envio físico</DialogTitle>
+            <DialogDescription>
+              Confira os dados antes de baixar as peças da fábrica.
+            </DialogDescription>
+          </DialogHeader>
+          {input && (
+            <>
+              <p>
+                {item?.nome} · {variante ? grade(variante) : "Sem variação"}
+              </p>
+              <p>
+                {localOrigem?.nome} · {setorOrigem?.nome} → {localDestino?.nome}{" "}
+                · {setorDestino?.nome}
+              </p>
+              <p>
+                {formatarMilesimos(milesimos(input.quantidade))} {item?.unidade}
+              </p>
+            </>
+          )}
+          <DialogFooter>
             <Button
-              variant="outline"
-              disabled={pagina <= 1}
-              onClick={() => setPagina((p) => p - 1)}
+              type="button"
+              disabled={!input || bloqueado}
+              onClick={() => {
+                if (!input || bloqueado) return
+                setConfirmar(false)
+                void enviar("/api/estoque/transferencias/enviar", input)
+              }}
             >
-              Anterior
+              Confirmar envio físico
             </Button>
-            <span>Página {pagina}</span>
-            <Button
-              variant="outline"
-              disabled={pagina >= consulta.dados.totalPaginas}
-              onClick={() => setPagina((p) => p + 1)}
-            >
-              Próxima
-            </Button>
-          </div>
-        </>
-      )}
-    </Caixa>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </>
   )
 }

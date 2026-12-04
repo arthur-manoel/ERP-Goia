@@ -11,7 +11,9 @@ export const normalizar = (value) =>
     ),
   )
 
-export async function ambienteRecebiveis() {
+export async function ambienteRecebiveis({
+  segundoAdministrador = false,
+} = {}) {
   const url = process.env.RECEBIVEIS_TEST_DATABASE_URL
   bancoLocal(url)
   process.env.DATABASE_URL = url
@@ -190,6 +192,7 @@ export async function ambienteRecebiveis() {
       { cadastros: true },
       { admin: true, empresa: 1 },
       { financeiro: true },
+      ...(segundoAdministrador ? [{ admin: true }] : []),
     ]
     const pessoas = []
     for (let i = 0; i < perfis.length; i++) {
@@ -317,14 +320,22 @@ export async function ambienteRecebiveis() {
     assert.equal(
       response.headers.get("Cache-Control"),
       rota.startsWith("/api/clientes/") ||
-        /^\/api\/ordens-producao(?:\?|$|\/\d+$)/.test(rota) ||
+        rota.startsWith("/api/auth/") ||
+        /^\/api\/ordens-producao(?:\?|$|\/(?:opcoes|resumo)(?:\?|$)|\/\d+(?:$|\/(?:avancar|encerrar|etapas\/(?:iniciar|concluir))$))/.test(
+          rota,
+        ) ||
         (method === "PATCH" && /^\/api\/contas_receber\/\d+$/.test(rota)) ||
         /^\/api\/estoque\/(entradas|saidas|ajustes|saldo)(?:\?|$)/.test(rota) ||
         (rota.startsWith("/api/ordem_producao") &&
-          !/\/(consumos|operacao)(?:\?|$)/.test(rota))
+          !/\/(consumos|operacao)(?:\?|$)/.test(rota)) ||
+        /^\/api\/compras\/compras(?:$|\/\d+\/receber$)/.test(rota)
         ? "no-store"
         : "private, no-store",
     )
+    if (op.descartarResposta) {
+      await response.body?.cancel()
+      return { status: response.status }
+    }
     return {
       status: response.status,
       body: await response.json(),
