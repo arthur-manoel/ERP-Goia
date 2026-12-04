@@ -38,7 +38,12 @@ export function avaliarVinculo(
   return {
     administrador,
     gerente,
+    gerenteVenda:
+      administrador ||
+      Boolean(link.cargos?.aprova_cancelamento && permite("VENDAS", "ler")),
     lerPedido: permite("PEDIDOS", "ler"),
+    lerVenda: permite("VENDAS", "ler"),
+    solicitarVenda: permite("VENDAS", "ler") && permite("VENDAS", "excluir"),
     solicitar: permite("PEDIDOS", "ler") && permite("PEDIDOS", "excluir"),
     estoque: permite("ESTOQUE", "ler"),
     editarEstoque: permite("ESTOQUE", "ler") && permite("ESTOQUE", "editar"),
@@ -59,5 +64,5 @@ export function exigir(
   if (!condicao) throw new HttpError(403, mensagem)
 }
 export function podeConsultar(a: Acesso) {
-  return a.lerPedido || a.gerente || a.estoque || a.financeiro
+  return a.lerPedido || a.lerVenda || a.gerente || a.estoque || a.financeiro
 }

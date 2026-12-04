@@ -17,6 +17,7 @@ import {
 } from "./recebimentos.authorization"
 import { formasRecebimento, type RecebimentoInput } from "./recebimentos.schema"
 
+import { auditar } from "@/modules/reservas/operacoes"
 import { calcularCobranca } from "./recebimentos.saldo"
 
 type Tx = Prisma.TransactionClient
@@ -68,6 +69,8 @@ async function titulo(tx: Tx, ctx: ContextoRecebimento, id: number) {
       venda: {
         select: {
           id_pedido_cliente: true,
+          canal_venda: true,
+          data_entrega: true,
           status: true,
           status_financeiro: true,
           pedido_cliente: { select: { status: true } },
@@ -118,6 +121,7 @@ export async function recebidoValido(tx: Tx, row: Titulo) {
         select: {
           id_empresa: true,
           id_fechamento_referencia: true,
+          id_venda: true,
           executado_em: true,
         },
       },
@@ -129,6 +133,8 @@ export async function recebidoValido(tx: Tx, row: Titulo) {
         c.id_empresa !== row.id_empresa ||
         c.pedido_cancelamento.id_empresa !== row.id_empresa ||
         c.pedido_cancelamento.id_fechamento_referencia !== row.id_fechamento ||
+        (c.pedido_cancelamento.id_venda != null &&
+          c.pedido_cancelamento.id_venda !== row.id_venda) ||
         !c.pedido_cancelamento.executado_em,
     )
   )
@@ -261,6 +267,42 @@ export async function registrarRecebimento(
   chave: string,
   input: RecebimentoInput,
 ) {
+  for (let tentativa = 0; tentativa < 3; tentativa++) {
+    try {
+      return await prisma.$transaction(
+        async (tx) => {
+          const empresas = await tx.$queryRaw<
+            { id: number }[]
+          >`SELECT id FROM empresas WHERE id = ${ctx.idEmpresa} AND status = 'ATIVA' FOR UPDATE`
+          if (!empresas.length)
+            throw new NotFoundError("Empresa ativa não encontrada.")
+
+          await tx.$queryRaw`SELECT id FROM contas_receber WHERE id = ${id} AND id_empresa = ${ctx.idEmpresa} FOR UPDATE`
+
+          return registrarRecebimentoNaTransacao(tx, ctx, id, chave, input)
+        },
+        { isolationLevel: "Serializable", maxWait: 10000, timeout: 15000 },
+      )
+    } catch (erro) {
+      if (!disputaPersistencia(erro)) throw erro
+      if (tentativa === 2)
+        throw new ConflitoTransitorio(
+          "Disputa entre recebimentos. Consulte o título ou repita com a mesma chave e os mesmos dados.",
+        )
+    }
+  }
+  throw new ConflictError("Recebimento não confirmado.")
+}
+
+export async function registrarRecebimentoNaTransacao(
+  tx: Tx,
+  ctx: ContextoRecebimento,
+  id: number,
+  chave: string,
+  input: RecebimentoInput,
+) {
+  await conferirAcessoRecebimento(tx, ctx, true)
+  const row = await titulo(tx, ctx, id)
   const dados = {
     ...input,
     valor: new Prisma.Decimal(input.valor).toFixed(2),
@@ -281,162 +323,167 @@ export async function registrarRecebimento(
       }),
     )
     .digest("hex")
-  for (let tentativa = 0; tentativa < 3; tentativa++) {
-    try {
-      return await prisma.$transaction(
-        async (tx) => {
-          const empresas = await tx.$queryRaw<
-            { id: number }[]
-          >`SELECT id FROM empresas WHERE id = ${ctx.idEmpresa} AND status = 'ATIVA' FOR UPDATE`
-          if (!empresas.length)
-            throw new NotFoundError("Empresa ativa não encontrada.")
-          await conferirAcessoRecebimento(tx, ctx, true)
-          await tx.$queryRaw`SELECT id FROM contas_receber WHERE id = ${id} AND id_empresa = ${ctx.idEmpresa} FOR UPDATE`
-          const row = await titulo(tx, ctx, id)
-          const anterior = await tx.pagamentos_receber.findUnique({
-            where: {
-              id_empresa_chave_idempotencia: {
-                id_empresa: ctx.idEmpresa,
-                chave_idempotencia: chave,
-              },
-            },
-            include: { movimentacoes_financeiras: true },
-          })
-          if (anterior) {
-            if (
-              anterior.hash_requisicao !== hash ||
-              anterior.id_usuario !== ctx.idUsuario ||
-              anterior.id_conta_receber !== id
-            )
-              throw new ConflictError(
-                "A chave já identifica outro recebimento. Preserve a chave e os dados ao repetir uma tentativa.",
-              )
-            const movimento = anterior.movimentacoes_financeiras[0]
-            if (
-              anterior.status !== "CONFIRMADO" ||
-              anterior.movimentacoes_financeiras.length !== 1 ||
-              !movimento ||
-              movimento.id_empresa !== ctx.idEmpresa ||
-              movimento.id_conta_bancaria !== anterior.id_conta_bancaria ||
-              movimento.origem !== "RECEBIMENTO" ||
-              movimento.tipo !== "ENTRADA" ||
-              !movimento.valor.eq(anterior.valor)
-            )
-              throw new ConflictError(
-                "O recebimento anterior exige regularização; não será registrado novamente.",
-              )
-            const total = await recebidoValido(tx, row)
-            return {
-              idPagamento: anterior.id,
-              idTitulo: id,
-              valor: anterior.valor.toFixed(2),
-              saldo: total.saldo.toFixed(2),
-              situacao: row.situacao,
-              criado: false,
-            }
-          }
-          if (
-            row.situacao === "CANCELADO" ||
-            row.venda.status === "CANCELADA" ||
-            row.venda.status_financeiro === "CANCELADA" ||
-            row.venda.pedido_cliente?.status === "CANCELADO"
-          )
-            throw new ConflictError(
-              "Título ou documento de origem cancelado não permite recebimento.",
-            )
-          const conta = await tx.contas_bancarias.findFirst({
-            where: {
-              id: input.idContaBancaria,
-              id_empresa: ctx.idEmpresa,
-              status: "ATIVA",
-            },
-          })
-          if (!conta)
-            throw new NotFoundError(
-              "Conta financeira ativa não encontrada na empresa.",
-            )
-          // Datas são dias civis do ERP; meio-dia UTC evita mudar o dia no fuso.
-          const hoje = civil(new Date())
-          if (input.data > hoje || input.data < civil(row.data_lancamento))
-            throw new ValidationError(
-              "A data deve estar entre o lançamento do título e hoje.",
-            )
-          const recebido = await recebidoValido(tx, row)
-          const baixa = conferirValorRecebido(
-            recebido.exigivel,
-            recebido.valor,
-            input.valor,
-          )
-          const pagamento = await tx.pagamentos_receber.create({
-            data: {
-              id_empresa: ctx.idEmpresa,
-              id_conta_receber: id,
-              id_usuario: ctx.idUsuario,
-              id_conta_bancaria: conta.id,
-              chave_idempotencia: chave,
-              hash_requisicao: hash,
-              valor: dados.valor,
-              data_pagamento: new Date(`${input.data}T12:00:00.000Z`),
-              forma_pagamento: input.formaPagamento,
-              referencia: dados.referencia,
-              observacao: dados.observacao,
-              status: "CONFIRMADO",
-            },
-          })
-          const movimento = await tx.movimentacoes_financeiras.create({
-            data: {
-              id_empresa: ctx.idEmpresa,
-              id_conta_bancaria: conta.id,
-              id_pagamento_receber: pagamento.id,
-              tipo: "ENTRADA",
-              origem: "RECEBIMENTO",
-              descricao: `Recebimento do título ${id}, parcela ${row.numero_parcela}/${row.total_parcelas}`,
-              valor: dados.valor,
-              data_movimentacao: pagamento.data_pagamento,
-              observacao: dados.observacao,
-            },
-          })
-          const depois = await tx.contas_receber.update({
-            where: { id, id_empresa: ctx.idEmpresa },
-            data: {
-              saldo: baixa.saldo,
-              situacao: baixa.situacao,
-              data_atualizacao: new Date(),
-            },
-          })
-          for (const [tabela, registro] of [
-            ["pagamentos_receber", pagamento],
-            ["movimentacoes_financeiras", movimento],
-          ] as const)
-            await tx.auditoria.create({
-              data: {
-                id_empresa: ctx.idEmpresa,
-                id_usuario: ctx.idUsuario,
-                tabela,
-                id_registro: registro.id,
-                acao: "INSERT",
-                dados_novos: JSON.stringify(registro),
-              },
-            })
-          await auditFinancial(tx, ctx, "contas_receber", row, depois, "BAIXA")
-          return {
-            idPagamento: pagamento.id,
-            idTitulo: id,
-            valor: dados.valor,
-            saldo: baixa.saldo.toFixed(2),
-            situacao: baixa.situacao,
-            criado: true,
-          }
-        },
-        { isolationLevel: "Serializable", maxWait: 10000, timeout: 15000 },
+  const anterior = await tx.pagamentos_receber.findUnique({
+    where: {
+      id_empresa_chave_idempotencia: {
+        id_empresa: ctx.idEmpresa,
+        chave_idempotencia: chave,
+      },
+    },
+    include: { movimentacoes_financeiras: true },
+  })
+  if (anterior) {
+    if (
+      anterior.hash_requisicao !== hash ||
+      anterior.id_usuario !== ctx.idUsuario ||
+      anterior.id_conta_receber !== id
+    )
+      throw new ConflictError(
+        "A chave já identifica outro recebimento. Preserve a chave e os dados ao repetir uma tentativa.",
       )
-    } catch (erro) {
-      if (!disputaPersistencia(erro)) throw erro
-      if (tentativa === 2)
-        throw new ConflitoTransitorio(
-          "Disputa entre recebimentos. Consulte o título ou repita com a mesma chave e os mesmos dados.",
-        )
+    const movimento = anterior.movimentacoes_financeiras[0]
+    if (
+      anterior.status !== "CONFIRMADO" ||
+      anterior.movimentacoes_financeiras.length !== 1 ||
+      !movimento ||
+      movimento.id_empresa !== ctx.idEmpresa ||
+      movimento.id_conta_bancaria !== anterior.id_conta_bancaria ||
+      movimento.origem !== "RECEBIMENTO" ||
+      movimento.tipo !== "ENTRADA" ||
+      !movimento.valor.eq(anterior.valor)
+    )
+      throw new ConflictError(
+        "O recebimento anterior exige regularização; não será registrado novamente.",
+      )
+    const total = await recebidoValido(tx, row)
+    return {
+      idPagamento: anterior.id,
+      idTitulo: id,
+      valor: anterior.valor.toFixed(2),
+      saldo: total.saldo.toFixed(2),
+      situacao: row.situacao,
+      criado: false,
     }
   }
-  throw new ConflictError("Recebimento não confirmado.")
+  if (
+    row.situacao === "CANCELADO" ||
+    row.venda.status === "CANCELADA" ||
+    row.venda.status_financeiro === "CANCELADA" ||
+    row.venda.pedido_cliente?.status === "CANCELADO"
+  )
+    throw new ConflictError(
+      "Título ou documento de origem cancelado não permite recebimento.",
+    )
+  const conta = await tx.contas_bancarias.findFirst({
+    where: {
+      id: input.idContaBancaria,
+      id_empresa: ctx.idEmpresa,
+      status: "ATIVA",
+    },
+  })
+  if (!conta)
+    throw new NotFoundError("Conta financeira ativa não encontrada na empresa.")
+  // Datas são dias civis do ERP; meio-dia UTC evita mudar o dia no fuso.
+  const hoje = civil(new Date())
+  if (input.data > hoje || input.data < civil(row.data_lancamento))
+    throw new ValidationError(
+      "A data deve estar entre o lançamento do título e hoje.",
+    )
+  const recebido = await recebidoValido(tx, row)
+  const baixa = conferirValorRecebido(
+    recebido.exigivel,
+    recebido.valor,
+    input.valor,
+  )
+  const pagamento = await tx.pagamentos_receber.create({
+    data: {
+      id_empresa: ctx.idEmpresa,
+      id_conta_receber: id,
+      id_usuario: ctx.idUsuario,
+      id_conta_bancaria: conta.id,
+      chave_idempotencia: chave,
+      hash_requisicao: hash,
+      valor: dados.valor,
+      data_pagamento: new Date(`${input.data}T12:00:00.000Z`),
+      forma_pagamento: input.formaPagamento,
+      referencia: dados.referencia,
+      observacao: dados.observacao,
+      status: "CONFIRMADO",
+    },
+  })
+  const movimento = await tx.movimentacoes_financeiras.create({
+    data: {
+      id_empresa: ctx.idEmpresa,
+      id_conta_bancaria: conta.id,
+      id_pagamento_receber: pagamento.id,
+      tipo: "ENTRADA",
+      origem: "RECEBIMENTO",
+      descricao: `Recebimento do título ${id}, parcela ${row.numero_parcela}/${row.total_parcelas}`,
+      valor: dados.valor,
+      data_movimentacao: pagamento.data_pagamento,
+      observacao: dados.observacao,
+    },
+  })
+  const depois = await tx.contas_receber.update({
+    where: { id, id_empresa: ctx.idEmpresa },
+    data: {
+      saldo: baixa.saldo,
+      situacao: baixa.situacao,
+      data_atualizacao: new Date(),
+    },
+  })
+  for (const [tabela, registro] of [
+    ["pagamentos_receber", pagamento],
+    ["movimentacoes_financeiras", movimento],
+  ] as const)
+    await tx.auditoria.create({
+      data: {
+        id_empresa: ctx.idEmpresa,
+        id_usuario: ctx.idUsuario,
+        tabela,
+        id_registro: registro.id,
+        acao: "INSERT",
+        dados_novos: JSON.stringify(registro),
+      },
+    })
+  await auditFinancial(tx, ctx, "contas_receber", row, depois, "BAIXA")
+  if (
+    row.venda.canal_venda === "BALCAO" &&
+    row.venda.id_pedido_cliente === null &&
+    row.venda.status === "ENTREGUE" &&
+    row.venda.data_entrega
+  ) {
+    const emAberto = await tx.contas_receber.count({
+      where: {
+        id_empresa: ctx.idEmpresa,
+        id_venda: row.id_venda,
+        situacao: { in: ["ABERTO", "PARCIAL", "ATRASADO"] },
+      },
+    })
+    const status_financeiro = emAberto ? "PARCIALMENTE_PAGA" : "PAGA"
+    if (status_financeiro !== row.venda.status_financeiro) {
+      const venda = await tx.venda.update({
+        where: {
+          id_empresa_id: { id_empresa: ctx.idEmpresa, id: row.id_venda },
+        },
+        data: { status_financeiro },
+      })
+      await auditar(
+        tx,
+        ctx,
+        "venda",
+        venda.id,
+        { status_financeiro: row.venda.status_financeiro },
+        { status_financeiro, idPagamento: pagamento.id },
+      )
+    }
+  }
+  return {
+    idPagamento: pagamento.id,
+    idTitulo: id,
+    valor: dados.valor,
+    saldo: baixa.saldo.toFixed(2),
+    situacao: baixa.situacao,
+    criado: true,
+  }
 }

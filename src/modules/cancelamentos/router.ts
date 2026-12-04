@@ -23,11 +23,14 @@ import { PedidoError } from "@/modules/pedidos/pedidos.error"
 import { acesso, exigir, podeConsultar } from "./cancelamentos.authorization"
 import * as schemas from "./cancelamentos.schema"
 import * as service from "./cancelamentos.service"
+import { prepararBalcao, solicitarBalcao } from "./cancelamentos.balcao"
 import * as efeitos from "./cancelamentos.execucao"
 import * as notificacoes from "@/modules/notificacoes/notificacoes.service"
 export type Operacao =
   | "lista"
   | "pedido"
+  | "venda"
+  | "previaVenda"
   | "previa"
   | "detalhe"
   | "decisao"
@@ -51,15 +54,24 @@ async function verificar(tx: Tx, ctx: Contexto, op: Operacao, id?: number) {
       a.administrador,
       "Somente proprietário ou administrador pode habilitar cargos para aprovação.",
     )
-  if (op === "decisao") return exigir(a.gerente)
-  if (op === "devolucoes") return exigir(a.editarEstoque)
-  if (op === "destinacoes") return exigir(a.editarEstoque && a.gerente)
-  if (op === "reembolsos") return exigir(a.editarFinanceiro)
-  if (op === "reavaliar") return exigir(a.solicitar || a.gerente)
-  if (op === "pedido") return exigir(a.solicitar)
-  if (op === "executar") {
-    exigir(a.solicitar)
+  if (op === "decisao" || op === "destinacoes") {
     const row = await efeitos.buscar(tx, ctx, id!)
+    const gerente = row.id_venda ? a.gerenteVenda : a.gerente
+    return exigir(gerente && (op !== "destinacoes" || a.editarEstoque))
+  }
+  if (op === "devolucoes") return exigir(a.editarEstoque)
+
+  if (op === "reembolsos") return exigir(a.editarFinanceiro)
+  if (op === "reavaliar")
+    return exigir(
+      a.solicitar || a.solicitarVenda || a.gerente || a.gerenteVenda,
+    )
+  if (op === "pedido") return exigir(a.solicitar)
+  if (op === "venda") return exigir(a.solicitarVenda)
+  if (op === "previaVenda") return exigir(a.lerVenda || a.gerenteVenda)
+  if (op === "executar") {
+    const row = await efeitos.buscar(tx, ctx, id!)
+    exigir(row.id_venda ? a.solicitarVenda : a.solicitar)
     const p = row.plano_efeitos as Record<string, Prisma.JsonValue>
     if (typeof p.credito === "string" && new Prisma.Decimal(p.credito).gt(0))
       exigir(a.cancelarFinanceiro)
@@ -109,6 +121,39 @@ export async function cancelamentosHandler(
     if (!escrita) {
       const data = await prisma.$transaction(
         async (tx) => {
+          if (op === "previaVenda") {
+            await verificar(tx, ctx!, op)
+            const query = validate(
+              z.strictObject({
+                solicitacao: z.coerce.number().int().positive().optional(),
+              }),
+              readQuery(request),
+            )
+            const solicitacao = query.solicitacao
+              ? await efeitos.buscar(tx, ctx!, query.solicitacao)
+              : null
+            if (solicitacao && solicitacao.id_venda !== id)
+              throw new HttpError(404, "Solicitação não corresponde à venda.")
+            const itens = solicitacao
+              ? validate(schemas.previaBalcaoSchema, {
+                  itens: (solicitacao.plano_efeitos as { itens?: unknown })
+                    .itens,
+                }).itens
+              : undefined
+            const p = await prepararBalcao(tx, ctx!, id!, itens)
+            return {
+              numero: p.venda.numero,
+              itens: p.itensDisponiveis,
+              efeitos: {
+                credito: (await acesso(tx, ctx!)).financeiro
+                  ? p.efeitos.credito
+                  : null,
+                exigeAprovacao: p.efeitos.exigeAprovacao,
+                referenciaInconsistente: p.efeitos.referenciaInconsistente,
+              },
+              hashEstado: p.hashEstado,
+            }
+          }
           if (op === "previa")
             return service.previa(
               tx,
@@ -143,8 +188,11 @@ export async function cancelamentosHandler(
             p.pagina,
             p.limite,
             op === "pedido" ? id : undefined,
+            op === "venda" ? id : undefined,
           )
-          if (op === "pedido")
+          if (op === "pedido") {
+            const a = lista.permissoes
+            exigir(a.lerPedido || a.gerente || a.estoque || a.financeiro)
             return {
               ...lista,
               pedido: await tx.pedido_cliente.findFirst({
@@ -160,6 +208,7 @@ export async function cancelamentosHandler(
                 },
               }),
             }
+          }
           return lista
         },
         { isolationLevel: "RepeatableRead", timeout: 60000 },
@@ -168,6 +217,29 @@ export async function cancelamentosHandler(
     }
     if (new URL(request.url).search)
       throw new ValidationError("Não informe filtros na escrita.")
+    if (op === "previaVenda") {
+      const input = validate(schemas.previaBalcaoSchema, await lerJson(request))
+      const data = await prisma.$transaction(
+        async (tx) => {
+          await verificar(tx, ctx!, op)
+          const p = await prepararBalcao(tx, ctx!, id!, input.itens)
+          return {
+            numero: p.venda.numero,
+            itens: p.itensDisponiveis,
+            efeitos: {
+              credito: (await acesso(tx, ctx!)).financeiro
+                ? p.efeitos.credito
+                : null,
+              exigeAprovacao: p.efeitos.exigeAprovacao,
+              referenciaInconsistente: p.efeitos.referenciaInconsistente,
+            },
+            hashEstado: p.hashEstado,
+          }
+        },
+        { isolationLevel: "RepeatableRead" },
+      )
+      return Response.json({ success: true, data }, { headers })
+    }
     const chave = validate(
       chaveRecebimento,
       request.headers.get("Idempotency-Key"),
@@ -175,6 +247,9 @@ export async function cancelamentosHandler(
     const body = await lerJson(request)
     let input: unknown
     switch (op) {
+      case "venda":
+        input = validate(schemas.solicitarBalcaoSchema, body)
+        break
       case "pedido":
         input = validate(schemas.solicitarSchema, body)
         break
@@ -216,6 +291,15 @@ export async function cancelamentosHandler(
       [],
       async (tx) => {
         switch (op) {
+          case "venda":
+            return json(
+              await solicitarBalcao(
+                tx,
+                ctx!,
+                id!,
+                input as z.infer<typeof schemas.solicitarBalcaoSchema>,
+              ),
+            )
           case "pedido":
             return json(
               await service.solicitar(
