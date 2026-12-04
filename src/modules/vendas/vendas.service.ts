@@ -538,26 +538,9 @@ export async function editarVenda(
   try {
     return await prisma.$transaction(
       async (tx) => {
+        await tx.$queryRaw`SELECT id FROM empresas WHERE id = ${ctx.idEmpresa} FOR UPDATE`
         const atual = await buscar(tx, ctx, id)
         await validarEditavel(tx, atual)
-  return prisma.$transaction(
-    async (tx) => {
-      await tx.$queryRaw`SELECT id FROM empresas WHERE id = ${ctx.idEmpresa} FOR UPDATE`
-      const atual = await buscar(tx, ctx, id)
-      await validarEditavel(tx, atual)
-      if (
-        atual.status !== "RASCUNHO" &&
-        (input.status !== "CANCELADA" || Object.keys(input).length !== 1)
-      )
-        throw new VendaError(
-          409,
-          "Vendas concluídas só podem ser canceladas por esta tela.",
-        )
-      const idCliente =
-        input.idCliente === undefined ? atual.id_cliente : input.idCliente
-      await validarVinculos(tx, ctx, idCliente, null)
-
-      if (input.status !== undefined) {
         if (
           atual.status !== "RASCUNHO" &&
           (input.status !== "CANCELADA" || Object.keys(input).length !== 1)
