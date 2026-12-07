@@ -89,6 +89,14 @@ A empresa selecionada acompanha cada requisição no header `X-Empresa-Id`. A tr
 
 A tela `/admin/cargos` lista, cadastra, edita, inativa e reativa cargos da empresa selecionada pela [API de Cargos](modules/cargos/README.md). A busca, o filtro por situação, a ordenação e a paginação são executados no servidor. Alterações usam o `ETag` da consulta do cargo para detectar conflitos.
 
+### Relatórios operacionais
+
+Em `/relatorios`, a aba Estoque exibe o saldo por produto, local e setor e sinaliza posições abaixo do mínimo local. Consumo por OP compara a ficha gravada no planejamento com o consumo registrado por insumo. Compras por fornecedor agrupa documentos emitidos e entregues por data de emissão, mantém quantidades por unidade e mostra o saldo atual de recebimento.
+
+As três consultas usam as APIs existentes, com busca e exportação pelo painel compartilhado. As colunas de custo e valor do estoque, custo do consumo e prazo cumprido mostram indisponibilidade enquanto os contratos não fornecerem o custo oficial ou a data de entrega prometida. A tela de compras consulta até 50 documentos por geração e sinaliza totais parciais quando o filtro excede esse limite.
+
+As novas abas usam a autorização já publicada pelo relatório de estoque, que exige leitura de Relatórios e Estoque na empresa ativa. As consultas de produção e compras também exigem leitura do próprio domínio.
+
 ### Interface de insumos
 
 A tela `/estoque/insumos` reúne as posições físicas reais de produtos marcados para compra e não para venda, com busca e filtros por situação. A tela `/estoque` consolida insumos e produtos acabados. Ambas mostram depósito/localização, saldo físico, mínimo local, déficit e estados distintos para zerado, abaixo, exatamente no mínimo, regular e sem configuração.

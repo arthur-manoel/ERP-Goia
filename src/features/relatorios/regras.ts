@@ -41,6 +41,8 @@ export function descreverFiltros(
     linhas.push(`Produto: ${nomes.produto ?? valores.idProduto}`)
   if (suportados.includes("setor") && valores.idSetor)
     linhas.push(`Setor: ${nomes.setor ?? valores.idSetor}`)
+  if (suportados.includes("ordem") && valores.numeroOrdem.trim())
+    linhas.push(`Ordem de produção: ${valores.numeroOrdem.trim()}`)
   if (suportados.includes("busca") && valores.busca.trim())
     linhas.push(`Busca: ${valores.busca.trim()}`)
   return linhas

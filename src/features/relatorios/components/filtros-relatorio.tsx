@@ -10,6 +10,7 @@ type Props = {
   onChange: (valores: ValoresFiltros) => void
   produtos: OpcaoFiltro[]
   setores: OpcaoFiltro[]
+  rotuloBusca?: string
 }
 
 /** Filtros compartilhados por todos os relatórios; cada um mostra só os seus. */
@@ -19,6 +20,7 @@ export function FiltrosRelatorio({
   onChange,
   produtos,
   setores,
+  rotuloBusca = "Busca",
 }: Props) {
   const alterar = (parcial: Partial<ValoresFiltros>) =>
     onChange({ ...valores, ...parcial })
@@ -71,9 +73,19 @@ export function FiltrosRelatorio({
           />
         </div>
       )}
+      {suportados.includes("ordem") && (
+        <label className="flex w-full flex-col gap-1 text-sm sm:w-[260px]">
+          Número da ordem de produção
+          <Input
+            value={valores.numeroOrdem}
+            onChange={(e) => alterar({ numeroOrdem: e.target.value })}
+            maxLength={50}
+          />
+        </label>
+      )}
       {suportados.includes("busca") && (
         <label className="flex w-full flex-col gap-1 text-sm sm:w-[220px]">
-          Busca
+          {rotuloBusca}
           <Input
             value={valores.busca}
             onChange={(e) => alterar({ busca: e.target.value })}

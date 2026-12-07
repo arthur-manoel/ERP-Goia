@@ -7,7 +7,10 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { useAutenticacao } from "@/features/autenticacao/provedor-autenticacao"
 import { SearchSelect } from "@/features/erp/components/seletor-pesquisavel"
-import { relatorioEstoque, relatorioVendas } from "../definicoes"
+import { relatorioComprasFornecedor } from "../compras-fornecedor"
+import { relatorioConsumoOp } from "../consumo-op"
+import { relatorioVendas } from "../definicoes"
+import { relatorioEstoqueValorizado } from "../estoque-valorizado"
 import { useOpcoesFiltros } from "../usar-opcoes-filtros"
 import { PainelRelatorio } from "./painel-relatorio"
 
@@ -85,16 +88,42 @@ export function TelaRelatorios() {
           <AlertDescription>{opcoes.erro}</AlertDescription>
         </Alert>
       )}
-      <Tabs defaultValue={relatorioEstoque.id}>
-        <TabsList>
-          <TabsTrigger value={relatorioEstoque.id}>Estoque</TabsTrigger>
+      <Tabs defaultValue={relatorioEstoqueValorizado.id}>
+        <TabsList className="grid w-full grid-cols-2 gap-1 group-data-horizontal/tabs:h-auto sm:flex sm:w-fit [&_[data-slot=tabs-trigger]]:h-auto [&_[data-slot=tabs-trigger]]:min-h-8">
+          <TabsTrigger value={relatorioEstoqueValorizado.id}>
+            Estoque
+          </TabsTrigger>
+          <TabsTrigger value={relatorioConsumoOp.id}>
+            Consumo por OP
+          </TabsTrigger>
+          <TabsTrigger value={relatorioComprasFornecedor.id}>
+            Compras por fornecedor
+          </TabsTrigger>
           <TabsTrigger value={relatorioVendas.id}>Vendas</TabsTrigger>
         </TabsList>
         {/* A chave com a empresa descarta resultados e filtros ao trocar de empresa. */}
-        <TabsContent value={relatorioEstoque.id} className="pt-4">
+        <TabsContent value={relatorioEstoqueValorizado.id} className="pt-4">
           <PainelRelatorio
-            key={`${empresa.id}:${relatorioEstoque.id}`}
-            definicao={relatorioEstoque}
+            key={`${empresa.id}:${relatorioEstoqueValorizado.id}`}
+            definicao={relatorioEstoqueValorizado}
+            produtos={opcoes.produtos}
+            setores={opcoes.setores}
+            nomeEmpresa={empresa.nome}
+          />
+        </TabsContent>
+        <TabsContent value={relatorioConsumoOp.id} className="pt-4">
+          <PainelRelatorio
+            key={`${empresa.id}:${relatorioConsumoOp.id}`}
+            definicao={relatorioConsumoOp}
+            produtos={opcoes.produtos}
+            setores={opcoes.setores}
+            nomeEmpresa={empresa.nome}
+          />
+        </TabsContent>
+        <TabsContent value={relatorioComprasFornecedor.id} className="pt-4">
+          <PainelRelatorio
+            key={`${empresa.id}:${relatorioComprasFornecedor.id}`}
+            definicao={relatorioComprasFornecedor}
             produtos={opcoes.produtos}
             setores={opcoes.setores}
             nomeEmpresa={empresa.nome}
