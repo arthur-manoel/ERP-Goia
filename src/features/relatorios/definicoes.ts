@@ -1,4 +1,3 @@
-import { mensagemErro } from "@/features/autenticacao/provedor-autenticacao"
 import {
   formatarData,
   formatarDataHora,
@@ -6,6 +5,7 @@ import {
   formatarQuantidade,
 } from "@/lib/formatacao"
 import { filtrarVendasPorProduto } from "./regras"
+import { lerJson } from "./requisicoes"
 import type { DefinicaoRelatorio } from "./tipos"
 
 // A API de estoque entrega no máximo 100 linhas por página.
@@ -52,11 +52,6 @@ const rotuloStatusVenda: Record<string, string> = {
   ENVIADA: "Enviada",
   ENTREGUE: "Entregue",
   CANCELADA: "Cancelada",
-}
-
-async function lerJson<T>(resposta: Response) {
-  if (!resposta.ok) throw new Error(await mensagemErro(resposta))
-  return (await resposta.json()) as T
 }
 
 export const relatorioEstoque: DefinicaoRelatorio<LinhaEstoque> = {

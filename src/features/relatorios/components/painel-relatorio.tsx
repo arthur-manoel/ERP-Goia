@@ -4,6 +4,7 @@ import { Download, FileSpreadsheet, FileText, FileX } from "lucide-react"
 import { useCallback, useEffect, useRef, useState } from "react"
 import { toast } from "sonner"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
+import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
   Empty,
@@ -69,8 +70,9 @@ export function PainelRelatorio<T>({
     filtrosIniciais(filtrosVazios, definicao.filtros.includes("periodo")),
   )
   const [inicial] = useState(filtros)
+  const exigeOrdem = definicao.filtros.includes("ordem")
   const [resultado, setResultado] = useState<Resultado<T> | null>(null)
-  const [carregando, setCarregando] = useState(true)
+  const [carregando, setCarregando] = useState(!exigeOrdem)
   const [erro, setErro] = useState("")
   const [exportando, setExportando] = useState<"csv" | "pdf" | null>(null)
   const [pagina, setPagina] = useState(0)
@@ -109,9 +111,9 @@ export function PainelRelatorio<T>({
   )
 
   useEffect(() => {
-    void Promise.resolve().then(() => gerar(inicial))
+    if (!exigeOrdem) void Promise.resolve().then(() => gerar(inicial))
     return () => controle.current?.abort()
-  }, [gerar, inicial])
+  }, [exigeOrdem, gerar, inicial])
 
   const erroPeriodo = definicao.filtros.includes("periodo")
     ? validarPeriodo(filtros.de, filtros.ate)
@@ -138,7 +140,11 @@ export function PainelRelatorio<T>({
     const dia = formatarDiaCivil(resultado.geradoEm)
     baixarCsv(
       gerarCsv(definicao.colunas, resultado.linhas),
-      nomeArquivo(definicao.titulo, dia, "csv"),
+      nomeArquivo(
+        resultado.truncado ? `${definicao.titulo} - parcial` : definicao.titulo,
+        dia,
+        "csv",
+      ),
     )
     toast.success("CSV gerado.")
   }
@@ -150,7 +156,10 @@ export function PainelRelatorio<T>({
       const blob = await gerarPdf({
         titulo: definicao.titulo,
         empresa: nomeEmpresa,
-        filtros: nomesDosFiltros(resultado.filtros),
+        filtros: [
+          ...nomesDosFiltros(resultado.filtros),
+          ...(resultado.truncado ? ["Resultado parcial"] : []),
+        ],
         geradoEm: formatarDataHora(resultado.geradoEm),
         colunas: definicao.colunas,
         linhas: resultado.linhas,
@@ -171,11 +180,15 @@ export function PainelRelatorio<T>({
     }
   }
 
-  const podeExportar = !carregando && linhas.length > 0 && exportando === null
+  const podeExportar =
+    !carregando && !erro && linhas.length > 0 && exportando === null
 
   return (
     <div className="space-y-5">
-      <p className="text-sm text-muted-foreground">{definicao.descricao}</p>
+      <div className="space-y-1">
+        <h2 className="text-lg font-semibold">{definicao.titulo}</h2>
+        <p className="text-sm text-muted-foreground">{definicao.descricao}</p>
+      </div>
 
       <FiltrosRelatorio
         suportados={definicao.filtros}
@@ -183,11 +196,16 @@ export function PainelRelatorio<T>({
         onChange={setFiltros}
         produtos={produtos}
         setores={setores}
+        rotuloBusca={definicao.rotuloBusca}
       />
       <div className="flex flex-wrap items-center gap-2">
         <Button
           onClick={() => void gerar(filtros)}
-          disabled={carregando || erroPeriodo !== ""}
+          disabled={
+            carregando ||
+            erroPeriodo !== "" ||
+            (exigeOrdem && !filtros.numeroOrdem.trim())
+          }
         >
           Gerar relatório
         </Button>
@@ -281,7 +299,13 @@ export function PainelRelatorio<T>({
                             : ""
                         }
                       >
-                        {coluna.texto(linha)}
+                        {coluna.destacar?.(linha) ? (
+                          <Badge variant="destructive">
+                            {coluna.texto(linha)}
+                          </Badge>
+                        ) : (
+                          coluna.texto(linha)
+                        )}
                       </TableCell>
                     ))}
                   </TableRow>
