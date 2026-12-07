@@ -123,7 +123,7 @@ export function TelaHistoricoVendas() {
           nativeButton={false}
           render={<Link href="/vendas" />}
         >
-          Ir para o PDV
+          Abrir Vendas da Loja
         </Button>
       }
     />
@@ -305,7 +305,7 @@ export function TelaHistoricoVendas() {
                           <EmptyDescription>
                             {vendas.length
                               ? "Tente outra busca ou outro status."
-                              : "As vendas aparecem aqui quando um pedido é fechado ou uma venda é feita no PDV."}
+                              : "As vendas aparecem aqui quando um pedido é fechado ou uma venda é registrada em Vendas da Loja."}
                           </EmptyDescription>
                         </EmptyHeader>
                       </Empty>

@@ -1,5 +1,7 @@
 import "server-only"
 import { z } from "zod"
+import { HttpError, ConflitoTransitorio } from "@/lib/api/errors"
+import { chaveRecebimento } from "@/modules/recebimentos/recebimentos.schema"
 import { autorizarVenda, type AcaoVenda } from "./vendas.authorization"
 import { VendaError } from "./vendas.error"
 import {
@@ -12,7 +14,7 @@ import * as service from "./vendas.service"
 
 const headers = { "Cache-Control": "private, no-store" }
 
-function validar<T>(schema: z.ZodType<T>, entrada: unknown): T {
+export function validar<T>(schema: z.ZodType<T>, entrada: unknown): T {
   const resultado = schema.safeParse(entrada)
   if (!resultado.success)
     throw new VendaError(
@@ -22,7 +24,7 @@ function validar<T>(schema: z.ZodType<T>, entrada: unknown): T {
   return resultado.data
 }
 
-async function lerJson(request: Request) {
+export async function lerJson(request: Request) {
   if (
     request.headers
       .get("Content-Type")
@@ -89,10 +91,20 @@ async function executar(
         validar(listarVendasSchema, filtros),
       )
     } else if (operacao === "criar") {
-      result = await service.criarVenda(
-        ctx,
-        validar(criarVendaSchema, await lerJson(request)),
-      )
+      const input = validar(criarVendaSchema, await lerJson(request))
+      const chave = request.headers.get("Idempotency-Key")
+      if (chave) {
+        const operacao = await service.criarVendaIdempotente(
+          ctx,
+          input,
+          validar(chaveRecebimento, chave),
+        )
+        return Response.json(operacao.dados, {
+          status: operacao.criado ? 201 : 200,
+          headers,
+        })
+      }
+      result = await service.criarVenda(ctx, input)
     } else {
       const { id } = await context!.params
       const idVenda = validar(idVendaSchema, id)
@@ -104,6 +116,7 @@ async function executar(
                 ctx,
                 idVenda,
                 validar(editarVendaSchema, await lerJson(request)),
+                request.headers.get("If-Match") ?? undefined,
               )
             : await service.excluirVenda(ctx, idVenda)
     }
@@ -112,9 +125,12 @@ async function executar(
       headers,
     })
   } catch (error) {
-    if (error instanceof VendaError)
+    if (error instanceof VendaError || error instanceof HttpError)
       return Response.json(
-        { error: error.message },
+        {
+          error: error.message,
+          ...(error instanceof ConflitoTransitorio ? { code: error.code } : {}),
+        },
         { status: error.status, headers },
       )
     if (error instanceof z.ZodError)

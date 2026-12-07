@@ -11,6 +11,7 @@ export type Exigencia = [
   (
     | "ESTOQUE"
     | "PEDIDOS"
+    | "VENDAS"
     | "ORDENS_PRODUCAO"
     | "FINANCEIRO"
     | "COMPRAS"

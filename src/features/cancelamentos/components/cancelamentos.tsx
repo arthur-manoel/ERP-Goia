@@ -11,6 +11,7 @@ import {
   type ReactNode,
 } from "react"
 import { toast } from "sonner"
+import { SolicitarVenda } from "./solicitar-venda"
 import { useAutenticacao } from "@/features/autenticacao/provedor-autenticacao"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -82,9 +83,11 @@ type Pendente = { url: string; body: unknown; chave: string }
 type Enviar = (url: string, body: unknown) => Promise<boolean>
 export function Cancelamentos({
   pedidoInicial,
+  vendaInicial,
   cancelamentoInicial,
 }: {
   pedidoInicial?: number
+  vendaInicial?: number
   cancelamentoInicial?: number
 }) {
   const { estado, usuario, empresa, empresas, selecionarEmpresa } =
@@ -117,6 +120,7 @@ export function Cancelamentos({
           key={`${usuario?.email}:${empresa.id}`}
           identidade={`${usuario?.email}:${empresa.id}`}
           pedidoInicial={pedidoInicial}
+          vendaInicial={vendaInicial}
           cancelamentoInicial={cancelamentoInicial}
         />
       )}
@@ -126,10 +130,12 @@ export function Cancelamentos({
 function Conteudo({
   identidade,
   pedidoInicial,
+  vendaInicial,
   cancelamentoInicial,
 }: {
   identidade: string
   pedidoInicial?: number
+  vendaInicial?: number
   cancelamentoInicial?: number
 }) {
   const { requisitar } = useAutenticacao()
@@ -171,12 +177,16 @@ function Conteudo({
   )
   const carregar = useCallback(async () => {
     setLista(
-      await consultar<Lista>(`/api/cancelamentos?pagina=${pagina}&limite=25`),
+      await consultar<Lista>(
+        `${vendaInicial ? `/api/vendas/${vendaInicial}/cancelamentos` : "/api/cancelamentos"}?pagina=${pagina}&limite=25`,
+      ),
     )
-  }, [consultar, pagina])
+  }, [consultar, pagina, vendaInicial])
   useEffect(() => {
     let ativa = true
-    void consultar<Lista>(`/api/cancelamentos?pagina=${pagina}&limite=25`).then(
+    void consultar<Lista>(
+      `${vendaInicial ? `/api/vendas/${vendaInicial}/cancelamentos` : "/api/cancelamentos"}?pagina=${pagina}&limite=25`,
+    ).then(
       (v) => {
         if (ativa) setLista(v)
       },
@@ -187,7 +197,7 @@ function Conteudo({
     return () => {
       ativa = false
     }
-  }, [consultar, pagina])
+  }, [consultar, pagina, vendaInicial])
   useEffect(() => {
     let ativa = true
     void Promise.resolve().then(() => {
@@ -360,7 +370,9 @@ function Conteudo({
   async function reavaliar(d: Detalhe, motivo: string) {
     await consultaProtegida(async () => {
       const p = await consultar<Previa>(
-        `/api/pedidos/${d.idPedido}/cancelamentos/previa?tipo=${d.tipo}${d.tipo === "ENTREGA" ? `&idEntrega=${d.idEntrega}` : ""}`,
+        d.idVenda
+          ? `/api/vendas/${d.idVenda}/cancelamentos/previa?solicitacao=${d.id}`
+          : `/api/pedidos/${d.idPedido}/cancelamentos/previa?tipo=${d.tipo}${d.tipo === "ENTREGA" ? `&idEntrega=${d.idEntrega}` : ""}`,
       )
       await enviar(`/api/cancelamentos/${d.id}/reavaliar`, {
         hashEstado: p.hashEstado,
@@ -407,7 +419,15 @@ function Conteudo({
           </Button>
         </div>
       )}
-      {lista?.permissoes.solicitar && (
+      {vendaInicial && lista?.permissoes.solicitarVenda && (
+        <SolicitarVenda
+          id={vendaInicial}
+          bloqueado={bloqueado}
+          requisitar={requisitar}
+          enviar={enviar}
+        />
+      )}
+      {!vendaInicial && lista?.permissoes.solicitar && (
         <section className="space-y-4 rounded-lg border p-4">
           <h2 className="text-lg font-semibold">Nova solicitação</h2>
           <form
@@ -535,7 +555,8 @@ function Conteudo({
           >
             <div>
               <strong>
-                #{i.id} · Pedido {i.numeroPedido}
+                #{i.id} · {i.idVenda ? "Venda da loja" : "Pedido"}{" "}
+                {i.numeroPedido}
               </strong>
               <p>
                 {nomes[i.tipo]} · {nomes[i.status] ?? i.status}
@@ -573,7 +594,9 @@ function Conteudo({
       {detalhe && (
         <section key={detalhe.id} className="space-y-5 rounded-lg border p-4">
           <h2 className="text-xl font-semibold">
-            Solicitação #{detalhe.id} · Pedido {detalhe.numeroPedido}
+            Solicitação #{detalhe.id} ·{" "}
+            {detalhe.idVenda ? "Venda da loja" : "Pedido"}{" "}
+            {detalhe.numeroPedido}
           </h2>
           <p>
             {nomes[detalhe.tipo]} · <strong>{nomes[detalhe.status]}</strong>
@@ -616,7 +639,9 @@ function Conteudo({
           {!detalhe.executadoEm &&
             !["REJEITADA", "CONCLUIDA"].includes(detalhe.status) && (
               <>
-                {(detalhe.permissoes.solicitar ||
+                {((detalhe.idVenda
+                  ? detalhe.permissoes.solicitarVenda
+                  : detalhe.permissoes.solicitar) ||
                   detalhe.permissoes.gerente) && (
                   <form
                     className="space-y-2"
@@ -682,7 +707,9 @@ function Conteudo({
                     </fieldset>
                   </form>
                 )}
-                {detalhe.permissoes.solicitar &&
+                {(detalhe.idVenda
+                  ? detalhe.permissoes.solicitarVenda
+                  : detalhe.permissoes.solicitar) &&
                   detalhe.status === "AGUARDANDO_EXECUCAO" && (
                     <div className="space-y-3">
                       <label className="flex gap-2">
@@ -979,7 +1006,7 @@ function FormularioRetorno({
         <Campo titulo="Observação do recebimento">
           <Textarea name="observacao" required minLength={5} maxLength={255} />
         </Campo>
-        <Button type="submit">Confirmar retorno físico</Button>
+        <Button type="submit">Conferir devolução</Button>
       </fieldset>
     </form>
   )
@@ -1055,6 +1082,8 @@ function FormularioReembolso({
   bloqueado: boolean
   enviar: Enviar
 }) {
+  const originais =
+    d.creditos.find((c) => c.id === idCredito)?.pagamentosOriginais ?? []
   return (
     <form
       onSubmit={(e) =>
@@ -1062,8 +1091,11 @@ function FormularioReembolso({
           if (!bloqueado)
             void enviar(`/api/cancelamentos/${d.id}/reembolsos`, {
               idCredito,
-              valor: f.get("valor"),
+              valor: String(f.get("valor")).trim().replace(",", "."),
               data: f.get("data"),
+              ...(d.idVenda
+                ? { idPagamentoOriginal: Number(f.get("pagamento")) }
+                : {}),
               idContaBancaria: Number(f.get("conta")),
               referencia: f.get("referencia") || null,
               observacao: f.get("observacao") || null,
@@ -1083,9 +1115,19 @@ function FormularioReembolso({
         <Campo titulo="Data da restituição">
           <Input name="data" type="date" required />
         </Campo>
+        {d.idVenda ? (
+          <Selecionar
+            name="pagamento"
+            titulo="Pagamento original"
+            itens={originais.map((p) => ({
+              id: p.id,
+              nome: `#${p.id} · ${p.forma_pagamento ?? "Pagamento"} · R$ ${p.valor}`,
+            }))}
+          />
+        ) : null}
         <Selecionar
           name="conta"
-          titulo="Conta de saída"
+          titulo="Conta de saída do reembolso"
           itens={d.opcoes.contas}
         />
         <Campo titulo="Referência">
@@ -1098,7 +1140,7 @@ function FormularioReembolso({
           Registre somente a restituição já realizada. Esta ação registra a
           saída no extrato e não envia dinheiro pelo banco.
         </p>
-        <Button type="submit">Registrar restituição realizada</Button>
+        <Button type="submit">Registrar reembolso</Button>
       </fieldset>
     </form>
   )
@@ -1121,9 +1163,13 @@ function EfeitosPersistidos({ plano }: { plano: Detalhe["plano"] }) {
       {array("devolucoes").map((v, i) =>
         v && typeof v === "object" && !Array.isArray(v) ? (
           <p key={i}>
-            Produto #{String(v.idProduto)} · {String(v.quantidade)}{" "}
-            {String(v.unidade)} · Saída #{String(v.idMovimento)} · Retorno
-            físico ainda precisa ser confirmado.
+            {typeof v.produto === "string"
+              ? v.produto
+              : `Produto #${String(v.idProduto)}`}{" "}
+            · {String(v.quantidade)}{" "}
+            {typeof v.unidade === "string" ? v.unidade : ""} · Saída #
+            {String(v.idMovimento)} · Retorno físico ainda precisa ser
+            confirmado.
           </p>
         ) : null,
       )}

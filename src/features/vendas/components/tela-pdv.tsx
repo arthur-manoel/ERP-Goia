@@ -1,1074 +1,1218 @@
 "use client"
 
-import { useEffect, useMemo, useState } from "react"
-import {
-  BadgeCheck,
-  CalendarDays,
-  ChevronDown,
-  CircleDollarSign,
-  ClipboardList,
-  Plus,
-  Search,
-  ShoppingBag,
-  Trash2,
-  X,
-} from "lucide-react"
+import Link from "next/link"
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { useAutenticacao } from "@/features/autenticacao/provedor-autenticacao"
-import { SearchSelect } from "@/features/erp/components/seletor-pesquisavel"
-import { lerPedido, type OpcoesPedidos } from "@/features/pedidos/api"
+import type { OpcoesPedidos } from "@/features/pedidos/api"
 
+type Opcao = { id: number; nome: string }
+type Opcoes = OpcoesPedidos & {
+  locais: Opcao[]
+  categorias: Opcao[]
+  contas: Opcao[]
+  hoje: string
+  condicoes: (Opcao & { numero_parcelas: number; intervalo_dias: number })[]
+  formas: string[]
+}
 type Item = {
-  idProduto: number | null
-  idVariacao: number | null
-  produto: string
-  codigo: string
-  variacao: string
-  quantidade: number
-  unitario: number
+  chave: string
+  produto: number
+  variacao: number | null
+  nome: string
+  quantidade: string
+  preco: string
+  grade: OpcoesPedidos["produtos"][number]["variacoes"]
+  temGrade: boolean
 }
 type Venda = {
   id: number
-  idEmpresa: number
-  numero: string
-  idCliente: number | null
   idPedido: number | null
+  idCliente: number | null
+  numero: string
   cliente: string | null
-  pedido: string
-  data: string
-  status: "Concluída" | "Em aberto" | "Cancelada"
-  items: Item[]
-  desconto: number
-  frete: number
-  acrescimo: number
+  status: string
+  statusFinanceiro: string
+  versao: string
+  total: string
+  desconto: string
+  frete: string
+  acrescimo: string
+  items: {
+    id: number
+    idProduto: number
+    idVariacao: number | null
+    produto: string
+    quantidade: string
+    unitario: string
+  }[]
 }
-type VendaApi = Omit<
-  Venda,
-  "data" | "status" | "items" | "desconto" | "frete" | "acrescimo"
-> & {
-  data: string
-  status:
-    | "RASCUNHO"
-    | "CONFIRMADA"
-    | "SEPARACAO"
-    | "FATURADA"
-    | "ENVIADA"
-    | "ENTREGUE"
-    | "CANCELADA"
-  desconto: number | string
-  frete: number | string
-  acrescimo: number | string
-  items: (Item & {
-    total: string
-    quantidade: number | string
-    unitario: number | string
-  })[]
+type Resultado = {
+  id: number
+  numero: string
+  total: string
+  recebido: string
+  saldo: string
+  parcelas: number
+}
+type Pagamento = { chave: string; forma: string; conta: number; valor: string }
+type Checkout = {
+  local: number
+  categoria: number
+  pagamentos: Pagamento[]
+  condicao: number
+  vencimentos: string[]
+}
+type Tentativa = {
+  chave: string
+  caminho: string
+  body: object
+  checkout?: Checkout
+}
+type Saldo = { fisica: string; reservada: string; disponivel: string }
+type Requisitar = ReturnType<typeof useAutenticacao>["requisitar"]
+
+const dinheiro = new Intl.NumberFormat("pt-BR", {
+  style: "currency",
+  currency: "BRL",
+})
+const moeda = (valor: bigint | string) =>
+  dinheiro.format(
+    typeof valor === "bigint" ? Number(valor) / 100 : Number(valor),
+  )
+const status: Record<string, string> = {
+  RASCUNHO: "Rascunho",
+  CONFIRMADA: "Confirmada",
+  SEPARACAO: "Em separação",
+  FATURADA: "Faturada",
+  ENVIADA: "Enviada",
+  ENTREGUE: "Concluída",
+  CANCELADA: "Cancelada",
+  PAGA: "Paga",
+  PARCIALMENTE_PAGA: "Parcialmente paga",
+  NAO_FATURADA: "Não faturada",
+  PARCIALMENTE_FATURADA: "Parcialmente faturada",
+}
+const formasLegiveis: Record<string, string> = {
+  DINHEIRO: "Dinheiro",
+  PIX: "PIX",
+  CARTAO_CREDITO: "Cartão de crédito",
+  CARTAO_DEBITO: "Cartão de débito",
+  BOLETO: "Boleto",
+  TRANSFERENCIA: "Transferência",
+  CHEQUE: "Cheque",
+  OUTRO: "Outro",
+}
+const rotulo = (v: string) => status[v] ?? v.replaceAll("_", " ").toLowerCase()
+const campoSelecao = "h-9 w-full rounded-md border bg-background px-2 text-sm"
+const normalizar = (v: string) => v.trim().replace(",", ".")
+function inteiro(v: string, casas: number) {
+  const n = normalizar(v)
+  if (!new RegExp(`^\\d{1,${15 - casas}}(?:\\.\\d{1,${casas}})?$`).test(n))
+    return null
+  const [parte, fracao = ""] = n.split(".")
+  return BigInt(parte + fracao.padEnd(casas, "0"))
 }
 
-function converterVenda(venda: VendaApi): Venda {
-  return {
-    ...venda,
-    data: new Intl.DateTimeFormat("pt-BR").format(new Date(venda.data)),
-    status:
-      venda.status === "RASCUNHO"
-        ? "Em aberto"
-        : venda.status === "CANCELADA"
-          ? "Cancelada"
-          : "Concluída",
-    desconto: Number(venda.desconto),
-    frete: Number(venda.frete),
-    acrescimo: Number(venda.acrescimo),
-    items: venda.items.map((item) => ({
-      ...item,
-      quantidade: Number(item.quantidade),
-      unitario: Number(item.unitario),
-    })),
+function Campo({ texto, children }: { texto: string; children: ReactNode }) {
+  return (
+    <label className="grid gap-1 text-sm font-medium">
+      {texto}
+      {children}
+    </label>
+  )
+}
+
+function Seletor({
+  valor,
+  onChange,
+  opcoes,
+  vazio,
+}: {
+  valor: number
+  onChange: (id: number) => void
+  opcoes: Opcao[]
+  vazio: string
+}) {
+  return (
+    <select
+      className={campoSelecao}
+      value={valor}
+      onChange={(e) => onChange(Number(e.target.value))}
+    >
+      <option value={0}>{vazio}</option>
+      {opcoes.map((o) => (
+        <option key={o.id} value={o.id}>
+          {o.nome}
+        </option>
+      ))}
+    </select>
+  )
+}
+
+class ErroResposta extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+    readonly codigo?: string,
+  ) {
+    super(message)
   }
 }
+async function ler<T>(resposta: Response): Promise<T> {
+  const json = await resposta.json()
+  if (!resposta.ok)
+    throw new ErroResposta(
+      json.error ?? "Não foi possível concluir a operação.",
+      resposta.status,
+      json.code,
+    )
+  return json as T
+}
 
-const statusApi = (status: Venda["status"]) =>
-  status === "Concluída"
-    ? "CONFIRMADA"
-    : status === "Cancelada"
-      ? "CANCELADA"
-      : "RASCUNHO"
-
-const moeda = (valor: number) =>
-  new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" }).format(
-    valor,
+function EstoqueItem({
+  item,
+  local,
+  consultar,
+}: {
+  item: Item
+  local: number
+  consultar: Requisitar
+}) {
+  const [saldo, setSaldo] = useState<Saldo | string | null>(null)
+  useEffect(() => {
+    if (!local || (item.temGrade && !item.variacao)) return
+    const controle = new AbortController()
+    consultar(
+      `/api/vendas/disponibilidade?produto=${item.produto}&local=${local}${item.variacao ? `&variacao=${item.variacao}` : ""}`,
+      { signal: controle.signal },
+    )
+      .then(ler<Saldo>)
+      .then((v) => {
+        if (!controle.signal.aborted) setSaldo(v)
+      })
+      .catch((e: Error) => {
+        if (!controle.signal.aborted) setSaldo(e.message)
+      })
+    return () => controle.abort()
+  }, [consultar, item.produto, item.variacao, item.temGrade, local])
+  if (!local || (item.temGrade && !item.variacao)) return null
+  return (
+    <p className="text-sm" aria-live="polite">
+      {typeof saldo === "string" ? (
+        saldo
+      ) : saldo ? (
+        <>
+          <strong>Disponível para venda: {saldo.disponivel}</strong> · Físico:{" "}
+          {saldo.fisica} · Reservado: {saldo.reservada}
+        </>
+      ) : (
+        "Consultando disponibilidade…"
+      )}
+    </p>
   )
-const total = (
-  venda: Pick<Venda, "items" | "desconto" | "frete" | "acrescimo">,
-) =>
-  venda.items.reduce(
-    (soma, item) =>
-      soma + Math.round(item.quantidade * item.unitario * 100) / 100,
-    0,
-  ) -
-  venda.desconto +
-  venda.frete +
-  venda.acrescimo
-
-const iniciais = (nome: string) =>
-  nome
-    .split(" ")
-    .slice(0, 2)
-    .map((parte) => parte[0])
-    .join("")
-    .toUpperCase()
-
-const opcoesVazias: OpcoesPedidos = { clientes: [], produtos: [] }
-
-const statusEstilo: Record<Venda["status"], string> = {
-  Concluída: "bg-emerald-50 text-emerald-700 ring-emerald-600/15",
-  "Em aberto": "bg-amber-50 text-amber-700 ring-amber-600/15",
-  Cancelada: "bg-slate-100 text-slate-500 ring-slate-500/10",
 }
 
 export function TelaPdv() {
-  const { empresa, requisitar } = useAutenticacao()
+  const { empresa, usuario, requisitar } = useAutenticacao()
+  if (!empresa || !usuario)
+    return <p>Selecione a empresa para abrir Vendas da Loja.</p>
   return (
-    <TelaPdvConteudo
-      key={empresa?.id ?? "sem-empresa"}
-      empresaId={empresa?.id ?? null}
+    <VendasLoja
+      key={`${usuario.id}:${empresa.id}`}
+      empresa={empresa.id}
+      usuario={String(usuario.id)}
       requisitar={requisitar}
     />
   )
 }
 
-function TelaPdvConteudo({
-  empresaId,
+function VendasLoja({
+  empresa,
+  usuario,
   requisitar,
 }: {
-  empresaId: number | null
-  requisitar: (url: string, init?: RequestInit) => Promise<Response>
+  empresa: number
+  usuario: string
+  requisitar: Requisitar
 }) {
+  const storage = `erp:vendas-loja:${usuario}:${empresa}`
+  const [tentativa, setTentativa] = useState<Tentativa | null>(() => {
+    try {
+      return JSON.parse(
+        sessionStorage.getItem(storage) ?? "null",
+      ) as Tentativa | null
+    } catch {
+      return null
+    }
+  })
+  const [opcoes, setOpcoes] = useState<Opcoes | null>(null)
+  const [catalogo, setCatalogo] = useState<OpcoesPedidos["produtos"]>([])
   const [vendas, setVendas] = useState<Venda[]>([])
   const [busca, setBusca] = useState("")
-  const [filtro, setFiltro] = useState("Todas")
+  const [buscaCliente, setBuscaCliente] = useState("")
+  const [clientes, setClientes] = useState<OpcoesPedidos["clientes"]>([])
+  const erroRef = useRef<HTMLParagraphElement>(null)
+  const [selecionado, setSelecionado] = useState(0)
   const [editando, setEditando] = useState<Venda | null>(null)
-  const [formAberto, setFormAberto] = useState(false)
-  const [cliente, setCliente] = useState("")
-  const [buscaOpcoes, setBuscaOpcoes] = useState("")
-  const [opcoes, setOpcoes] = useState<
-    OpcoesPedidos & { idEmpresa: number | null }
-  >({
-    ...opcoesVazias,
-    idEmpresa: null,
-  })
-  const [carregandoOpcoes, setCarregandoOpcoes] = useState(false)
-  const [erroOpcoes, setErroOpcoes] = useState("")
-  const [revisaoOpcoes, setRevisaoOpcoes] = useState(0)
-  const [items, setItems] = useState<Item[]>([
-    {
-      idProduto: null,
-      idVariacao: null,
-      produto: "",
-      codigo: "",
-      variacao: "",
-      quantidade: 1,
-      unitario: 0,
+  const [aberto, setAberto] = useState(false)
+  const [cliente, setCliente] = useState(0)
+  const [local, setLocal] = useState(0)
+  const [itens, setItens] = useState<Item[]>([])
+  const [desconto, setDesconto] = useState("")
+  const [frete, setFrete] = useState("")
+  const [acrescimo, setAcrescimo] = useState("")
+  const [pagamentos, setPagamentos] = useState<Pagamento[]>([])
+  const [categoria, setCategoria] = useState(0)
+  const [condicao, setCondicao] = useState(0)
+  const [vencimentos, setVencimentos] = useState<string[]>([])
+  const [resultado, setResultado] = useState<Resultado | null>(null)
+  const [mensagem, setMensagem] = useState("")
+  const [erro, setErro] = useState("")
+  const [erroConsulta, setErroConsulta] = useState("")
+  const [erroFinanceiro, setErroFinanceiro] = useState("")
+  const [ocupado, setOcupado] = useState(false)
+  const [revisao, atualizar] = useState(0)
+  const rodando = useRef(false)
+
+  const consultar = useCallback<Requisitar>(
+    (url, init) => {
+      const headers = new Headers(init?.headers)
+      headers.set("X-Empresa-Id", String(empresa))
+      return requisitar(url, { ...init, headers })
     },
-  ])
-  const [desconto, setDesconto] = useState(0)
-  const [frete, setFrete] = useState(0)
-  const [acrescimo, setAcrescimo] = useState(0)
-  const [erroApi, setErroApi] = useState("")
-  const [salvando, setSalvando] = useState(false)
-  const [acoesEmCurso, setAcoesEmCurso] = useState<number[]>([])
+    [empresa, requisitar],
+  )
 
   useEffect(() => {
-    if (!empresaId) return
-    const controller = new AbortController()
-    requisitar("/api/vendas", {
-      signal: controller.signal,
-      headers: { "X-Empresa-Id": String(empresaId) },
-    })
-      .then(lerPedido<{ dados: VendaApi[] }>)
-      .then((resultado) => {
-        if (!controller.signal.aborted)
-          setVendas(resultado.dados.map(converterVenda))
+    const c = new AbortController()
+    consultar("/api/vendas", { signal: c.signal })
+      .then(ler<{ dados: Venda[] }>)
+      .then((v) => {
+        if (!c.signal.aborted) setVendas(v.dados)
       })
-      .catch((erro: Error) => {
-        if (!controller.signal.aborted) setErroApi(erro.message)
+      .catch((e: Error) => {
+        if (!c.signal.aborted) setErroConsulta(e.message)
       })
-    return () => controller.abort()
-  }, [empresaId, requisitar])
+    consultar("/api/vendas/opcoes?financeiro=1", { signal: c.signal })
+      .then(ler<Opcoes>)
+      .then((v) => {
+        if (!c.signal.aborted) {
+          setOpcoes(v)
+          setErroFinanceiro("")
+        }
+      })
+      .catch(async (e: Error) => {
+        if (c.signal.aborted) return
+        setErroFinanceiro(e.message)
+        try {
+          const v = await ler<Opcoes>(
+            await consultar("/api/vendas/opcoes", { signal: c.signal }),
+          )
+          if (!c.signal.aborted) setOpcoes(v)
+        } catch (falha) {
+          if (!c.signal.aborted) setErroConsulta((falha as Error).message)
+        }
+      })
+    return () => c.abort()
+  }, [consultar, revisao])
 
   useEffect(() => {
-    if (!formAberto || !empresaId) return
-    const controller = new AbortController()
-    const timer = window.setTimeout(() => {
-      setCarregandoOpcoes(true)
-      requisitar(
-        `/api/pedidos/opcoes?busca=${encodeURIComponent(buscaOpcoes)}`,
-        {
-          signal: controller.signal,
-          headers: { "X-Empresa-Id": String(empresaId) },
-        },
-      )
-        .then(lerPedido<OpcoesPedidos>)
-        .then((resultado) => {
-          if (controller.signal.aborted) return
-          setOpcoes((anteriores) => {
-            const base =
-              anteriores.idEmpresa === empresaId ? anteriores : opcoesVazias
-            return {
-              idEmpresa: empresaId,
-              clientes: [
-                ...new Map(
-                  [...base.clientes, ...resultado.clientes].map((item) => [
-                    item.id,
-                    item,
-                  ]),
-                ).values(),
-              ],
-              produtos: [
-                ...new Map(
-                  [...base.produtos, ...resultado.produtos].map((item) => [
-                    item.id,
-                    item,
-                  ]),
-                ).values(),
-              ],
-            }
-          })
-          setErroOpcoes("")
+    const c = new AbortController()
+    const timer = setTimeout(() => {
+      consultar(`/api/vendas/opcoes?busca=${encodeURIComponent(busca)}`, {
+        signal: c.signal,
+      })
+        .then(ler<Opcoes>)
+        .then((v) => {
+          if (!c.signal.aborted) setCatalogo(v.produtos)
         })
-        .catch((erro: Error) => {
-          if (!controller.signal.aborted) setErroOpcoes(erro.message)
-        })
-        .finally(() => {
-          if (!controller.signal.aborted) setCarregandoOpcoes(false)
+        .catch((e: Error) => {
+          if (!c.signal.aborted) setErroConsulta(e.message)
         })
     }, 250)
     return () => {
-      window.clearTimeout(timer)
-      controller.abort()
+      clearTimeout(timer)
+      c.abort()
     }
-  }, [buscaOpcoes, empresaId, formAberto, requisitar, revisaoOpcoes])
+  }, [busca, consultar])
 
-  const opcoesAtuais = opcoes.idEmpresa === empresaId ? opcoes : opcoesVazias
+  useEffect(() => {
+    const controle = new AbortController()
+    const timer = setTimeout(() => {
+      consultar(
+        `/api/vendas/opcoes?cliente=${encodeURIComponent(buscaCliente)}`,
+        { signal: controle.signal },
+      )
+        .then(ler<Opcoes>)
+        .then((v) => {
+          if (!controle.signal.aborted) setClientes(v.clientes)
+        })
+        .catch((e: Error) => {
+          if (!controle.signal.aborted) setErroConsulta(e.message)
+        })
+    }, 250)
+    return () => {
+      clearTimeout(timer)
+      controle.abort()
+    }
+  }, [buscaCliente, consultar])
+  useEffect(() => {
+    if (erro) erroRef.current?.focus()
+  }, [erro])
 
-  const filtradas = useMemo(
-    () =>
-      vendas.filter(
-        (venda) =>
-          venda.idEmpresa === empresaId &&
-          (filtro === "Todas" || venda.status === filtro) &&
-          `${venda.numero} ${venda.cliente ?? "Venda avulsa"} ${venda.pedido}`
-            .toLowerCase()
-            .includes(busca.toLowerCase()),
-      ),
-    [vendas, filtro, busca, empresaId],
+  const subtotal = itens.reduce(
+    (v, item) =>
+      v +
+      ((inteiro(item.quantidade, 3) ?? BigInt(0)) *
+        (inteiro(item.preco, 2) ?? BigInt(0)) +
+        BigInt(500)) /
+        BigInt(1000),
+    BigInt(0),
   )
+  const total =
+    subtotal -
+    (inteiro(desconto, 2) ?? BigInt(0)) +
+    (inteiro(frete, 2) ?? BigInt(0)) +
+    (inteiro(acrescimo, 2) ?? BigInt(0))
+  const recebido = pagamentos.reduce(
+    (s, p) => s + (inteiro(p.valor, 2) ?? BigInt(0)),
+    BigInt(0),
+  )
+  const restante = total - recebido
 
-  function abrirFormulario(venda?: Venda) {
+  function abrir(venda?: Venda) {
     setEditando(venda ?? null)
-    setCliente(venda?.idCliente ? String(venda.idCliente) : "")
-    setCarregandoOpcoes(Boolean(empresaId))
-    setErroOpcoes("")
-    setBuscaOpcoes("")
-    setItems(
-      venda
-        ? venda.items.map((item) => ({ ...item }))
-        : [
-            {
-              idProduto: null,
-              idVariacao: null,
-              produto: "",
-              codigo: "",
-              variacao: "",
-              quantidade: 1,
-              unitario: 0,
+    setCliente(venda?.idCliente ?? 0)
+    setItens(
+      venda?.items.map((item) => {
+        const p = opcoes?.produtos.find((o) => o.id === item.idProduto)
+        return {
+          chave: crypto.randomUUID(),
+          produto: item.idProduto,
+          nome: item.produto,
+          variacao: item.idVariacao,
+          quantidade: item.quantidade.replace(".", ","),
+          preco: item.unitario.replace(".", ","),
+          temGrade: p?.temGrade ?? !!item.idVariacao,
+          grade: p?.variacoes ?? [],
+        }
+      }) ?? [],
+    )
+    const preencher = (valor?: string) =>
+      valor && Number(valor) !== 0 ? valor.replace(".", ",") : ""
+    setDesconto(preencher(venda?.desconto))
+    setFrete(preencher(venda?.frete))
+    setAcrescimo(preencher(venda?.acrescimo))
+    setLocal(0)
+    setPagamentos([])
+    setCondicao(0)
+    setCategoria(0)
+    setVencimentos([])
+    setSelecionado(0)
+    setErro("")
+    setResultado(null)
+    setMensagem("")
+    setAberto(true)
+    if (venda) {
+      const filtro = new URLSearchParams()
+      for (const produto of new Set(venda.items.map((item) => item.idProduto)))
+        filtro.append("produto", String(produto))
+      void consultar(`/api/vendas/opcoes?${filtro}`)
+        .then(ler<Opcoes>)
+        .then(({ produtos }) =>
+          setItens((linhas) =>
+            linhas.map((item) => {
+              const p = produtos.find((opcao) => opcao.id === item.produto)
+              return p
+                ? { ...item, grade: p.variacoes, temGrade: p.temGrade }
+                : item
+            }),
+          ),
+        )
+        .catch((e: Error) => setErroConsulta(e.message))
+    }
+  }
+
+  function adicionar() {
+    const p = catalogo.find((v) => v.id === selecionado)
+    if (!p) return
+    setItens((linhas) => [
+      ...linhas,
+      {
+        chave: crypto.randomUUID(),
+        produto: p.id,
+        nome: p.nome,
+        variacao: null,
+        quantidade: "",
+        preco: p.preco.replace(".", ","),
+        grade: p.variacoes,
+        temGrade: p.temGrade,
+      },
+    ])
+    setSelecionado(0)
+  }
+  function atualizarItem(chave: string, campos: Partial<Item>) {
+    setItens((linhas) =>
+      linhas.map((i) => (i.chave === chave ? { ...i, ...campos } : i)),
+    )
+  }
+  function atualizarPagamento(chave: string, campos: Partial<Pagamento>) {
+    setPagamentos((linhas) =>
+      linhas.map((p) => (p.chave === chave ? { ...p, ...campos } : p)),
+    )
+  }
+  function selecionarPrazo(id: number) {
+    setCondicao(id)
+    const cond = opcoes?.condicoes.find((v) => v.id === id)
+    setVencimentos(
+      cond
+        ? Array.from(
+            { length: Math.min(120, cond.numero_parcelas) },
+            (_, i) => {
+              const d = new Date(`${opcoes!.hoje}T12:00:00Z`)
+              d.setUTCDate(
+                d.getUTCDate() + (i + 1) * Math.max(1, cond.intervalo_dias),
+              )
+              return d.toISOString().slice(0, 10)
             },
-          ],
-    )
-    setDesconto(venda?.desconto ?? 0)
-    setFrete(venda?.frete ?? 0)
-    setAcrescimo(venda?.acrescimo ?? 0)
-    setFormAberto(true)
-  }
-
-  async function salvar() {
-    const itensValidos = items
-    if (
-      !empresaId ||
-      !todosItensValidos ||
-      !clienteValido ||
-      desconto < 0 ||
-      frete < 0 ||
-      acrescimo < 0
-    )
-      return
-    const idCliente = cliente ? Number(cliente) : null
-    const payload = {
-      idCliente,
-      desconto,
-      frete,
-      acrescimo,
-      itens: itensValidos.map((item) => ({
-        idProduto: item.idProduto!,
-        idVariacao: item.idVariacao,
-        quantidade: item.quantidade,
-        valorUnitario: item.unitario,
-      })),
-    }
-    setSalvando(true)
-    setErroApi("")
-    try {
-      const resposta = await requisitar(
-        editando ? `/api/vendas/${editando.id}` : "/api/vendas",
-        {
-          method: editando ? "PATCH" : "POST",
-          headers: {
-            "Content-Type": "application/json",
-            "X-Empresa-Id": String(empresaId),
-          },
-          body: JSON.stringify(payload),
-        },
-      ).then(lerPedido<VendaApi>)
-      const salva = converterVenda(resposta)
-      setVendas((atuais) =>
-        editando
-          ? atuais.map((venda) => (venda.id === salva.id ? salva : venda))
-          : [salva, ...atuais],
-      )
-      setFormAberto(false)
-    } catch (erro) {
-      setErroApi(
-        erro instanceof Error
-          ? erro.message
-          : "Não foi possível salvar a venda.",
-      )
-    } finally {
-      setSalvando(false)
-    }
-  }
-
-  const vendasDaEmpresa = vendas.filter(
-    (venda) => venda.idEmpresa === empresaId,
-  )
-  const abertas = vendasDaEmpresa.filter(
-    (venda) => venda.status === "Em aberto",
-  ).length
-  const totalMes = vendasDaEmpresa
-    .filter((venda) => venda.status === "Concluída")
-    .reduce((soma, venda) => soma + total(venda), 0)
-  const itensComProduto = items.filter((item) => item.idProduto !== null)
-  const chavesItens = itensComProduto.map(
-    (item) => `${item.idProduto}:${item.idVariacao ?? "SEM_VARIACAO"}`,
-  )
-  const itensDuplicados = new Set(chavesItens).size !== chavesItens.length
-  const todosItensValidos =
-    items.length > 0 &&
-    !itensDuplicados &&
-    items.every(
-      (item) =>
-        item.idProduto !== null &&
-        opcoesAtuais.produtos.some((produto) => {
-          if (produto.id !== item.idProduto) return false
-          return (
-            !produto.temGrade ||
-            produto.variacoes.length === 0 ||
-            produto.variacoes.some(
-              (variacao) => variacao.id === item.idVariacao,
-            )
           )
-        }) &&
-        Number.isFinite(item.quantidade) &&
-        item.quantidade > 0 &&
-        Number.isFinite(item.unitario) &&
-        item.unitario >= 0,
+        : [],
     )
-  const clienteValido =
-    cliente === "" ||
-    opcoesAtuais.clientes.some((opcao) => String(opcao.id) === cliente)
-  async function alterarStatus(venda: Venda, status: Venda["status"]) {
-    setAcoesEmCurso((atuais) => [...atuais, venda.id])
-    setErroApi("")
+  }
+  function definirTentativa(v: Tentativa | null) {
+    if (v) sessionStorage.setItem(storage, JSON.stringify(v))
+    else sessionStorage.removeItem(storage)
+    setTentativa(v)
+  }
+
+  async function enviar<T>(
+    operacao: Tentativa,
+    recuperando = false,
+  ): Promise<T> {
+    definirTentativa(operacao)
     try {
-      const atualizada = await requisitar(`/api/vendas/${venda.id}`, {
-        method: "PATCH",
+      const resposta = await consultar(operacao.caminho, {
+        method: "POST",
         headers: {
           "Content-Type": "application/json",
-          "X-Empresa-Id": String(empresaId),
+          "Idempotency-Key": operacao.chave,
         },
-        body: JSON.stringify({ status: statusApi(status) }),
-      }).then(lerPedido<VendaApi>)
-      const convertida = converterVenda(atualizada)
-      setVendas((atuais) =>
-        atuais.map((item) => (item.id === venda.id ? convertida : item)),
+        body: JSON.stringify(operacao.body),
+      })
+      const dados = await ler<T>(resposta)
+      definirTentativa(null)
+      return dados
+    } catch (e) {
+      if (
+        e instanceof ErroResposta &&
+        !recuperando &&
+        e.status < 500 &&
+        e.codigo !== "CONFLITO_TRANSITORIO"
       )
-    } catch (erro) {
-      setErroApi(
-        erro instanceof Error
-          ? erro.message
-          : "Não foi possível alterar o status.",
+        definirTentativa(null)
+      throw e
+    }
+  }
+
+  async function gravar(confirmar: boolean) {
+    if (rodando.current || tentativa) return
+    setErro("")
+    setMensagem("")
+    if (!itens.length) return setErro("Adicione pelo menos um produto.")
+    for (const item of itens) {
+      if (!(inteiro(item.quantidade, 3) ?? BigInt(0)))
+        return setErro(
+          `Informe a quantidade de ${item.nome}, com até três casas decimais.`,
+        )
+      if (inteiro(item.preco, 2) === null)
+        return setErro(`Confira o preço de ${item.nome}.`)
+      if (item.temGrade && !item.variacao)
+        return setErro(`Selecione a variação de ${item.nome}.`)
+    }
+    if (
+      [desconto, frete, acrescimo].some(
+        (v) => v.trim() && inteiro(v, 2) === null,
       )
+    )
+      return setErro(
+        "Confira desconto, frete e acréscimo. Use valores com até duas casas decimais.",
+      )
+    if (confirmar) {
+      if (!local || !categoria)
+        return setErro("Selecione o estoque da loja e a categoria da venda.")
+      if (total <= BigInt(0)) return setErro("Confira o total da venda.")
+      if (restante < BigInt(0))
+        return setErro(
+          "O valor recebido supera o total. Informe apenas o valor que ficará no caixa.",
+        )
+      if (restante > BigInt(0) && !cliente)
+        return setErro("Selecione um cliente para vender a prazo.")
+      if (
+        restante > BigInt(0) &&
+        (!condicao || !vencimentos.length || vencimentos.some((v) => !v))
+      )
+        return setErro("Selecione a condição a prazo e informe os vencimentos.")
+      if (
+        pagamentos.some(
+          (p) => !p.conta || !p.forma || !(inteiro(p.valor, 2) ?? BigInt(0)),
+        )
+      )
+        return setErro("Preencha a forma, a conta e o valor de cada pagamento.")
+    }
+    const body = {
+      idCliente: cliente || null,
+      desconto: Number(normalizar(desconto)),
+      frete: Number(normalizar(frete)),
+      acrescimo: Number(normalizar(acrescimo)),
+      itens: itens.map((i) => ({
+        idProduto: i.produto,
+        idVariacao: i.variacao,
+        quantidade: Number(normalizar(i.quantidade)),
+        valorUnitario: Number(normalizar(i.preco)),
+      })),
+    }
+    rodando.current = true
+    setOcupado(true)
+    try {
+      const venda = editando
+        ? await ler<Venda>(
+            await consultar(`/api/vendas/${editando.id}`, {
+              method: "PATCH",
+              headers: {
+                "Content-Type": "application/json",
+                "If-Match": editando.versao,
+              },
+              body: JSON.stringify(body),
+            }),
+          )
+        : await enviar<Venda>({
+            chave: crypto.randomUUID(),
+            caminho: "/api/vendas",
+            checkout: confirmar
+              ? { local, categoria, pagamentos, condicao, vencimentos }
+              : undefined,
+            body,
+          })
+      setEditando(venda)
+      atualizar((n) => n + 1)
+      if (confirmar) {
+        const final = await enviar<Resultado>({
+          chave: crypto.randomUUID(),
+          caminho: `/api/vendas/${venda.id}/confirmar`,
+          body: {
+            versao: venda.versao,
+            idLocal: local,
+            idCategoria: categoria,
+            pagamentos: pagamentos.map((p) => ({
+              formaPagamento: p.forma,
+              idContaBancaria: p.conta,
+              valor: normalizar(p.valor),
+            })),
+            ...(restante > BigInt(0)
+              ? { prazo: { idCondicao: condicao, vencimentos } }
+              : {}),
+          },
+        })
+        setResultado(final)
+      } else setMensagem(`Rascunho ${venda.numero} salvo.`)
+      setAberto(false)
+      setItens([])
+      setPagamentos([])
+      atualizar((n) => n + 1)
+    } catch (e) {
+      setErro((e as Error).message)
     } finally {
-      setAcoesEmCurso((atuais) => atuais.filter((id) => id !== venda.id))
+      rodando.current = false
+      setOcupado(false)
+    }
+  }
+
+  function restaurarRascunho(venda: Venda, checkout?: Checkout) {
+    if (checkout) {
+      abrir(venda)
+      setLocal(checkout.local)
+      setCategoria(checkout.categoria)
+      setPagamentos(checkout.pagamentos)
+      setCondicao(checkout.condicao)
+      setVencimentos(checkout.vencimentos)
+      setMensagem(
+        "Rascunho e pagamento recuperados. Confira os campos antes de confirmar.",
+      )
+    } else {
+      setMensagem(
+        `Rascunho ${venda.numero} recuperado. Abra o rascunho para continuar.`,
+      )
+      setAberto(false)
+      setItens([])
+      setPagamentos([])
+    }
+  }
+  async function recuperar() {
+    if (!tentativa || rodando.current) return
+    rodando.current = true
+    setOcupado(true)
+    setErro("")
+    try {
+      if (tentativa.caminho.endsWith("/confirmar")) {
+        setResultado(await enviar<Resultado>(tentativa, true))
+        setAberto(false)
+        setItens([])
+        setPagamentos([])
+      } else
+        restaurarRascunho(
+          await enviar<Venda>(tentativa, true),
+          tentativa.checkout,
+        )
+      atualizar((n) => n + 1)
+    } catch (e) {
+      setErro((e as Error).message)
+    } finally {
+      rodando.current = false
+      setOcupado(false)
+    }
+  }
+
+  async function reconciliar() {
+    if (!tentativa || rodando.current) return
+    rodando.current = true
+    setOcupado(true)
+    setErro("")
+    try {
+      const r = await ler<{ tipo: string; resultado: unknown }>(
+        await consultar("/api/vendas/tentativa", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ chave: tentativa.chave }),
+        }),
+      )
+      definirTentativa(null)
+      if (r.tipo === "CONFIRMAR_VENDA_BALCAO") {
+        setResultado(r.resultado as Resultado)
+        setAberto(false)
+        setItens([])
+        setPagamentos([])
+      } else if (r.tipo === "RASCUNHO_BALCAO") {
+        restaurarRascunho(r.resultado as Venda, tentativa.checkout)
+      } else
+        setMensagem(
+          "A tentativa anterior não foi gravada e foi encerrada. Você pode continuar.",
+        )
+      atualizar((n) => n + 1)
+    } catch (e) {
+      setErro((e as Error).message)
+    } finally {
+      rodando.current = false
+      setOcupado(false)
     }
   }
 
   async function excluir(venda: Venda) {
-    if (!window.confirm(`Excluir a venda ${venda.numero}?`)) return
-    setAcoesEmCurso((atuais) => [...atuais, venda.id])
-    setErroApi("")
+    if (
+      !window.confirm(`Excluir o rascunho ${venda.numero}?`) ||
+      rodando.current
+    )
+      return
+    rodando.current = true
+    setOcupado(true)
+    setErro("")
     try {
-      await requisitar(`/api/vendas/${venda.id}`, {
-        method: "DELETE",
-        headers: { "X-Empresa-Id": String(empresaId) },
-      }).then(lerPedido<{ sucesso: true }>)
-      setVendas((atuais) => atuais.filter((item) => item.id !== venda.id))
-    } catch (erro) {
-      setErroApi(
-        erro instanceof Error
-          ? erro.message
-          : "Não foi possível excluir a venda.",
+      await ler(
+        await consultar(`/api/vendas/${venda.id}`, { method: "DELETE" }),
       )
+      atualizar((n) => n + 1)
+    } catch (e) {
+      setErro((e as Error).message)
     } finally {
-      setAcoesEmCurso((atuais) => atuais.filter((id) => id !== venda.id))
+      rodando.current = false
+      setOcupado(false)
     }
   }
 
   return (
-    <div className="space-y-6 pb-8">
-      <section className="relative overflow-hidden rounded-2xl bg-[#173d35] px-6 py-7 text-white shadow-sm sm:px-8">
-        <div className="absolute -top-24 -right-10 h-72 w-72 rounded-full border border-white/10" />
-        <div className="absolute -top-16 -right-2 h-56 w-56 rounded-full border border-white/10" />
-        <div className="relative flex flex-col justify-between gap-6 sm:flex-row sm:items-end">
-          <div>
-            <div className="mb-3 flex items-center gap-2 text-xs font-medium tracking-[0.18em] text-emerald-200 uppercase">
-              <ShoppingBag size={15} /> Ponto de venda
-            </div>
-            <h2 className="text-2xl font-semibold tracking-tight sm:text-3xl">
-              Vendas da loja
-            </h2>
-            <p className="mt-2 max-w-lg text-sm text-white/70">
-              Registre vendas e acompanhe cada atendimento em um só lugar.
-            </p>
-          </div>
+    <div className="grid gap-5">
+      <div className="flex flex-wrap items-center gap-3">
+        <Button
+          disabled={!opcoes || ocupado || !!tentativa || aberto}
+          onClick={() => abrir()}
+        >
+          Nova venda
+        </Button>
+        <Link className="text-sm underline" href="/vendas/historico">
+          Histórico de vendas
+        </Link>
+        <Link
+          className="text-sm underline"
+          href="/vendas/pedidos/cancelamentos"
+        >
+          Acompanhar cancelamentos
+        </Link>
+      </div>
+      {erroConsulta && (
+        <p role="alert">
+          {erroConsulta}{" "}
           <Button
-            onClick={() => abrirFormulario()}
-            className="h-11 gap-2 self-start bg-white text-[#173d35] hover:bg-emerald-50 sm:self-auto"
+            variant="outline"
+            onClick={() => {
+              setErroConsulta("")
+              atualizar((n) => n + 1)
+            }}
           >
-            <Plus size={17} /> Nova venda
+            Atualizar
+          </Button>
+        </p>
+      )}
+      {!opcoes && !erroConsulta && (
+        <p role="status">Carregando opções da loja…</p>
+      )}
+      {mensagem && <p role="status">{mensagem}</p>}
+      {resultado && (
+        <p role="status">
+          <strong>Venda {resultado.numero} concluída.</strong> Total{" "}
+          {moeda(resultado.total)} · Recebido {moeda(resultado.recebido)} ·
+          Valor restante {moeda(resultado.saldo)}
+          {resultado.parcelas > 0 &&
+            ` em ${resultado.parcelas} parcela(s)`}.{" "}
+          <Link className="underline" href="/vendas/historico">
+            Abrir histórico
+          </Link>
+        </p>
+      )}
+      {tentativa && (
+        <div className="rounded-md border p-3" aria-live="polite">
+          <p>
+            O resultado da tentativa ainda precisa ser confirmado. Recupere a
+            mesma operação antes de iniciar outra venda.
+          </p>
+          <Button onClick={recuperar} disabled={ocupado}>
+            Repetir a mesma tentativa
+          </Button>
+          <Button variant="outline" onClick={reconciliar} disabled={ocupado}>
+            Conferir e encerrar tentativa
           </Button>
         </div>
-        <div className="relative mt-7 grid grid-cols-1 gap-3 border-t border-white/15 pt-5 sm:grid-cols-3">
-          <div className="flex items-center gap-3">
-            <span className="rounded-xl bg-white/10 p-2.5">
-              <CircleDollarSign size={19} />
-            </span>
-            <div>
-              <p className="text-xs text-white/65">Vendas concluídas</p>
-              <p className="mt-0.5 text-lg font-semibold">{moeda(totalMes)}</p>
-            </div>
-          </div>
-          <div className="flex items-center gap-3">
-            <span className="rounded-xl bg-white/10 p-2.5">
-              <ClipboardList size={19} />
-            </span>
-            <div>
-              <p className="text-xs text-white/65">Em aberto</p>
-              <p className="mt-0.5 text-lg font-semibold">
-                {abertas}{" "}
-                <span className="text-sm font-normal text-white/65">
-                  vendas
-                </span>
-              </p>
-            </div>
-          </div>
-          <div className="flex items-center gap-3">
-            <span className="rounded-xl bg-white/10 p-2.5">
-              <BadgeCheck size={19} />
-            </span>
-            <div>
-              <p className="text-xs text-white/65">Registros no período</p>
-              <p className="mt-0.5 text-lg font-semibold">
-                {vendasDaEmpresa.length}{" "}
-                <span className="text-sm font-normal text-white/65">
-                  vendas
-                </span>
-              </p>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <section className="rounded-2xl border border-border/70 bg-card shadow-sm">
-        {erroApi && (
-          <div
-            role="alert"
-            className="m-5 rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive"
-          >
-            {erroApi}
-          </div>
-        )}
-        <div className="flex flex-col gap-4 border-b border-border/70 p-5 sm:flex-row sm:items-center sm:justify-between sm:px-6">
-          <div>
-            <h3 className="font-semibold">Histórico de vendas</h3>
-            <p className="mt-1 text-sm text-muted-foreground">
-              Consulte e gerencie os registros do PDV.
-            </p>
-          </div>
-          <div className="flex flex-col gap-2 sm:flex-row">
-            <div className="relative">
-              <Search
-                className="absolute top-1/2 left-3 -translate-y-1/2 text-muted-foreground"
-                size={16}
-              />
-              <Input
-                aria-label="Buscar venda"
-                placeholder="Buscar venda ou cliente"
-                value={busca}
-                onChange={(event) => setBusca(event.target.value)}
-                className="h-10 w-full pl-9 sm:w-60"
-              />
-            </div>
-            <div className="relative">
-              <select
-                aria-label="Filtrar situação"
-                className="h-10 w-full appearance-none rounded-md border border-input bg-background px-3 pr-9 text-sm sm:w-40"
-                value={filtro}
-                onChange={(event) => setFiltro(event.target.value)}
-              >
-                <option>Todas</option>
-                <option>Concluída</option>
-                <option>Em aberto</option>
-                <option>Cancelada</option>
-              </select>
-              <ChevronDown
-                className="pointer-events-none absolute top-1/2 right-3 -translate-y-1/2 text-muted-foreground"
-                size={15}
-              />
-            </div>
-          </div>
-        </div>
-        <div className="overflow-x-auto">
-          <table className="w-full min-w-[760px] text-left text-sm">
-            <thead>
-              <tr className="bg-muted/30 text-xs font-medium tracking-wide text-muted-foreground uppercase">
-                <th className="px-6 py-3.5">Venda</th>
-                <th className="px-4 py-3.5">Cliente</th>
-                <th className="px-4 py-3.5">Pedido relacionado</th>
-                <th className="px-4 py-3.5">Data</th>
-                <th className="px-4 py-3.5 text-right">Total</th>
-                <th className="px-4 py-3.5">Situação</th>
-                <th className="px-5 py-3.5" aria-label="Ações" />
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-border/60">
-              {filtradas.map((venda) => (
-                <tr
-                  key={venda.id}
-                  className="transition-colors hover:bg-muted/20"
-                >
-                  <td className="px-6 py-4">
-                    <button
-                      onClick={() => abrirFormulario(venda)}
-                      className="font-semibold text-foreground hover:text-emerald-800"
-                    >
-                      {venda.numero}
-                    </button>
-                    <p className="mt-1 text-xs text-muted-foreground">
-                      {venda.items.length}{" "}
-                      {venda.items.length === 1 ? "item" : "itens"}
-                    </p>
-                  </td>
-                  <td className="px-4 py-4">
-                    {venda.cliente ? (
-                      <div className="flex items-center gap-2.5">
-                        <span className="grid size-8 shrink-0 place-items-center rounded-full bg-emerald-50 text-[11px] font-semibold text-emerald-800">
-                          {iniciais(venda.cliente)}
-                        </span>
-                        <span className="font-medium">{venda.cliente}</span>
-                      </div>
-                    ) : (
-                      <span className="text-muted-foreground">
-                        Venda avulsa
-                      </span>
-                    )}
-                  </td>
-                  <td className="px-4 py-4 text-muted-foreground">
-                    {venda.pedido === "—" ? (
-                      <span className="text-muted-foreground/60">
-                        Sem pedido
-                      </span>
-                    ) : (
-                      <span className="font-medium text-foreground">
-                        {venda.pedido}
-                      </span>
-                    )}
-                  </td>
-                  <td className="px-4 py-4 text-muted-foreground">
-                    <span className="flex items-center gap-2">
-                      <CalendarDays size={14} />
-                      {venda.data}
-                    </span>
-                  </td>
-                  <td className="px-4 py-4 text-right font-semibold tabular-nums">
-                    {moeda(total(venda))}
-                  </td>
-                  <td className="px-4 py-4">
-                    <select
-                      aria-label={`Alterar situação de ${venda.numero}`}
-                      value={venda.status}
-                      disabled={acoesEmCurso.includes(venda.id)}
-                      onChange={(event) =>
-                        void alterarStatus(
-                          venda,
-                          event.target.value as Venda["status"],
-                        )
-                      }
-                      className={`rounded-full border-0 px-2.5 py-1 text-xs font-medium ring-1 ring-inset focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-700 ${statusEstilo[venda.status]}`}
-                    >
-                      <option disabled={venda.status !== "Em aberto"}>
-                        Em aberto
-                      </option>
-                      <option disabled={venda.status !== "Em aberto"}>
-                        Concluída
-                      </option>
-                      <option disabled={venda.status === "Cancelada"}>
-                        Cancelada
-                      </option>
-                    </select>
-                  </td>
-                  <td className="px-5 py-4">
-                    <div className="flex items-center justify-end gap-1">
-                      <button
-                        aria-label={`Editar ${venda.numero}`}
-                        onClick={() => abrirFormulario(venda)}
-                        disabled={venda.status !== "Em aberto"}
-                        title={
-                          venda.status === "Em aberto"
-                            ? "Editar rascunho"
-                            : "Somente rascunhos podem ser editados"
-                        }
-                        className="rounded-md px-2 py-1.5 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-30"
-                      >
-                        Editar
-                      </button>
-                      <button
-                        aria-label={`Excluir ${venda.numero}`}
-                        onClick={() => void excluir(venda)}
-                        disabled={
-                          acoesEmCurso.includes(venda.id) ||
-                          venda.status !== "Em aberto"
-                        }
-                        title={
-                          venda.status === "Em aberto"
-                            ? "Excluir rascunho"
-                            : "Somente rascunhos podem ser excluídos"
-                        }
-                        className="rounded-md p-2 text-muted-foreground hover:bg-red-50 hover:text-red-600 disabled:opacity-30"
-                      >
-                        <Trash2 size={15} />
-                      </button>
-                    </div>
-                  </td>
-                </tr>
-              ))}
-              {filtradas.length === 0 && (
-                <tr>
-                  <td colSpan={7} className="px-6 py-14 text-center">
-                    <div className="mx-auto grid size-11 place-items-center rounded-full bg-muted">
-                      <Search size={18} className="text-muted-foreground" />
-                    </div>
-                    <p className="mt-3 font-medium">Nenhuma venda encontrada</p>
-                    <p className="mt-1 text-sm text-muted-foreground">
-                      Ajuste a busca ou o filtro, ou registre uma nova venda.
-                    </p>
-                  </td>
-                </tr>
-              )}
-            </tbody>
-          </table>
-        </div>
-        <div className="flex items-center justify-between border-t border-border/70 px-6 py-3.5 text-xs text-muted-foreground">
-          <span>
-            Mostrando {filtradas.length} de {vendasDaEmpresa.length} vendas
-          </span>
-          <span>Valores em R$</span>
-        </div>
-      </section>
-
-      {formAberto && (
-        <div
-          className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 p-0 backdrop-blur-[2px] sm:items-center sm:p-5"
-          role="presentation"
-          onMouseDown={(event) => {
-            if (event.target === event.currentTarget) setFormAberto(false)
+      )}
+      {erro && (
+        <p
+          ref={erroRef}
+          tabIndex={-1}
+          role="alert"
+          className="text-destructive"
+        >
+          {erro}
+        </p>
+      )}
+      {aberto && opcoes && (
+        <form
+          className="grid gap-5 rounded-lg border p-4"
+          onSubmit={(e) => {
+            e.preventDefault()
+            void gravar(true)
           }}
         >
-          <section
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="form-title"
-            className="max-h-[94vh] w-full overflow-y-auto rounded-t-2xl bg-background shadow-2xl sm:max-w-2xl sm:rounded-2xl"
-          >
-            <header className="sticky top-0 z-10 flex items-start justify-between border-b bg-background px-5 py-4 sm:px-6">
-              <div>
-                <p className="text-xs font-semibold tracking-widest text-emerald-800 uppercase">
-                  Ponto de venda
-                </p>
-                <h3 id="form-title" className="mt-1 text-xl font-semibold">
-                  {editando ? `Editar ${editando.numero}` : "Nova venda"}
-                </h3>
-                <p className="mt-1 text-sm text-muted-foreground">
-                  Informe o cliente e os produtos da venda.
-                </p>
-              </div>
-              <button
-                aria-label="Fechar"
-                onClick={() => setFormAberto(false)}
-                className="rounded-md p-2 text-muted-foreground hover:bg-muted"
-              >
-                <X size={18} />
-              </button>
-            </header>
-            <div className="space-y-5 p-5 sm:p-6">
-              <div className="grid gap-4 sm:grid-cols-2">
-                <label className="space-y-1.5 text-sm font-medium">
-                  Cliente{" "}
-                  <span className="font-normal text-muted-foreground">
-                    (opcional)
-                  </span>
-                  <SearchSelect
-                    label="Cliente"
-                    value={cliente}
-                    onValueChange={(valor) => {
-                      setCliente(valor)
-                    }}
-                    options={[
-                      { value: "", label: "Venda avulsa (sem cliente)" },
-                      ...opcoesAtuais.clientes.map((opcao) => ({
-                        value: String(opcao.id),
-                        label: opcao.nome_razao_social,
-                      })),
-                    ]}
-                    placeholder="Buscar cliente da empresa..."
-                    disabled={!empresaId || carregandoOpcoes}
-                  />
-                </label>
-                <p className="self-center text-sm text-muted-foreground">
-                  Pedidos são associados à venda pelo fechamento financeiro.
-                </p>
-              </div>
-              <div className="space-y-2">
-                <label
-                  htmlFor="busca-catalogo-pdv"
-                  className="text-sm font-medium"
-                >
-                  Buscar cliente ou produto
-                </label>
+          <h2 className="text-lg font-semibold">
+            {editando ? `Rascunho ${editando.numero}` : "Nova venda"}
+          </h2>
+          <fieldset disabled={ocupado || !!tentativa} className="grid gap-4">
+            <section className="grid gap-2" aria-label="Cliente">
+              <h3 className="font-semibold">Cliente</h3>
+              <Campo texto="Filtrar clientes">
                 <Input
-                  id="busca-catalogo-pdv"
-                  value={buscaOpcoes}
-                  maxLength={100}
-                  onChange={(event) => {
-                    setCarregandoOpcoes(true)
-                    setBuscaOpcoes(event.target.value)
-                  }}
-                  placeholder="Digite nome ou código para localizar cadastros"
+                  value={buscaCliente}
+                  onChange={(e) => setBuscaCliente(e.target.value)}
+                  placeholder="Nome do cliente"
                 />
-                <p className="text-xs text-muted-foreground">
-                  As opções seguem a empresa ativa e mostram cadastros ativos.
-                </p>
-              </div>
-              {erroOpcoes && (
-                <div
-                  role="alert"
-                  className="flex items-center justify-between gap-3 rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive"
+              </Campo>
+              <Campo texto="Cliente">
+                <Seletor
+                  valor={cliente}
+                  onChange={setCliente}
+                  vazio="Consumidor final"
+                  opcoes={[
+                    ...clientes.map((c) => ({
+                      id: c.id,
+                      nome: c.nome_razao_social,
+                    })),
+                    ...(cliente && !clientes.some((c) => c.id === cliente)
+                      ? [
+                          {
+                            id: cliente,
+                            nome:
+                              editando?.idCliente === cliente &&
+                              editando.cliente
+                                ? editando.cliente
+                                : "Cliente selecionado",
+                          },
+                        ]
+                      : []),
+                  ]}
+                />
+              </Campo>
+            </section>
+            <section className="grid gap-3" aria-label="Produtos">
+              <h3 className="font-semibold">Produtos</h3>
+              <Campo texto="Estoque da loja">
+                <Seletor
+                  valor={local}
+                  onChange={setLocal}
+                  opcoes={opcoes.locais}
+                  vazio="Selecione o local de saída"
+                />
+              </Campo>
+              <Campo texto="Buscar por nome ou código">
+                <Input
+                  value={busca}
+                  onChange={(e) => {
+                    setBusca(e.target.value)
+                    setSelecionado(0)
+                  }}
+                  maxLength={100}
+                />
+              </Campo>
+              <div className="flex flex-wrap items-end gap-2">
+                <Campo texto="Produto">
+                  <Seletor
+                    valor={selecionado}
+                    onChange={setSelecionado}
+                    vazio="Escolha um produto"
+                    opcoes={catalogo.map((p) => ({
+                      id: p.id,
+                      nome: `${p.codigo} · ${p.nome}`,
+                    }))}
+                  />
+                </Campo>
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={!selecionado}
+                  onClick={adicionar}
                 >
-                  <span>{erroOpcoes}</span>
+                  Adicionar produto
+                </Button>
+              </div>
+              {itens.map((item) => (
+                <fieldset
+                  key={item.chave}
+                  className="grid gap-2 rounded-md border p-3"
+                >
+                  <legend className="px-1 font-medium">{item.nome}</legend>
+                  <div className="grid gap-2 sm:grid-cols-3">
+                    {item.temGrade && (
+                      <Campo texto="Cor e tamanho">
+                        <Seletor
+                          valor={item.variacao ?? 0}
+                          onChange={(id) =>
+                            atualizarItem(item.chave, { variacao: id || null })
+                          }
+                          vazio="Selecione a variação"
+                          opcoes={item.grade.map((g) => ({
+                            id: g.id,
+                            nome: [g.cor, g.tamanho]
+                              .filter(Boolean)
+                              .join(" · "),
+                          }))}
+                        />
+                      </Campo>
+                    )}
+                    <Campo texto="Quantidade">
+                      <Input
+                        inputMode="decimal"
+                        placeholder="Ex.: 1"
+                        value={item.quantidade}
+                        onChange={(e) =>
+                          atualizarItem(item.chave, {
+                            quantidade: e.target.value,
+                          })
+                        }
+                      />
+                    </Campo>
+                    <Campo texto="Preço unitário (R$)">
+                      <Input
+                        inputMode="decimal"
+                        placeholder="0,00"
+                        value={item.preco}
+                        onChange={(e) =>
+                          atualizarItem(item.chave, { preco: e.target.value })
+                        }
+                      />
+                    </Campo>
+                  </div>
+                  <EstoqueItem
+                    key={`${item.chave}:${local}:${item.variacao}`}
+                    item={item}
+                    local={local}
+                    consultar={consultar}
+                  />
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    className="justify-self-start"
+                    onClick={() =>
+                      setItens((v) => v.filter((i) => i.chave !== item.chave))
+                    }
+                  >
+                    Remover produto
+                  </Button>
+                </fieldset>
+              ))}
+            </section>
+            <section className="grid gap-2" aria-label="Resumo">
+              <h3 className="font-semibold">Resumo</h3>
+              <div className="grid gap-2 sm:grid-cols-3">
+                <Campo texto="Desconto (R$)">
+                  <Input
+                    inputMode="decimal"
+                    placeholder="0,00"
+                    value={desconto}
+                    onChange={(e) => setDesconto(e.target.value)}
+                  />
+                </Campo>
+                <Campo texto="Frete (R$)">
+                  <Input
+                    inputMode="decimal"
+                    placeholder="0,00"
+                    value={frete}
+                    onChange={(e) => setFrete(e.target.value)}
+                  />
+                </Campo>
+                <Campo texto="Acréscimo (R$)">
+                  <Input
+                    inputMode="decimal"
+                    placeholder="0,00"
+                    value={acrescimo}
+                    onChange={(e) => setAcrescimo(e.target.value)}
+                  />
+                </Campo>
+              </div>
+              <p>Subtotal {moeda(subtotal)}</p>
+              <strong className="text-lg">Total a pagar {moeda(total)}</strong>
+            </section>
+            <section className="grid gap-2" aria-label="Pagamento">
+              <h3 className="font-semibold">Pagamento</h3>
+              {erroFinanceiro ? (
+                <p role="alert">
+                  Para concluir a venda, solicite acesso ao financeiro.{" "}
+                  {erroFinanceiro}
+                </p>
+              ) : (
+                <>
+                  <Campo texto="Categoria da venda">
+                    <Seletor
+                      valor={categoria}
+                      onChange={setCategoria}
+                      opcoes={opcoes.categorias}
+                      vazio="Selecione a categoria"
+                    />
+                  </Campo>
+                  {pagamentos.map((p, index) => (
+                    <fieldset
+                      key={p.chave}
+                      className="grid gap-2 rounded-md border p-3"
+                    >
+                      <legend className="px-1 font-medium">
+                        Pagamento {index + 1}
+                      </legend>
+                      <div className="grid gap-2 sm:grid-cols-3">
+                        <Campo texto="Forma">
+                          <select
+                            className={campoSelecao}
+                            value={p.forma}
+                            onChange={(e) =>
+                              atualizarPagamento(p.chave, {
+                                forma: e.target.value,
+                              })
+                            }
+                          >
+                            <option value="">Selecione</option>
+                            {opcoes.formas.map((f) => (
+                              <option key={f} value={f}>
+                                {formasLegiveis[f] ?? f}
+                              </option>
+                            ))}
+                          </select>
+                        </Campo>
+                        <Campo texto="Conta ou caixa">
+                          <Seletor
+                            valor={p.conta}
+                            onChange={(id) =>
+                              atualizarPagamento(p.chave, { conta: id })
+                            }
+                            opcoes={opcoes.contas}
+                            vazio="Selecione a conta"
+                          />
+                        </Campo>
+                        <Campo texto="Valor efetivamente recebido (R$)">
+                          <Input
+                            inputMode="decimal"
+                            placeholder="0,00"
+                            value={p.valor}
+                            onChange={(e) =>
+                              atualizarPagamento(p.chave, {
+                                valor: e.target.value,
+                              })
+                            }
+                          />
+                        </Campo>
+                      </div>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        className="justify-self-start"
+                        onClick={() =>
+                          setPagamentos((v) =>
+                            v.filter((i) => i.chave !== p.chave),
+                          )
+                        }
+                      >
+                        Remover pagamento
+                      </Button>
+                    </fieldset>
+                  ))}
                   <Button
                     type="button"
                     variant="outline"
-                    size="sm"
-                    onClick={() => {
-                      setCarregandoOpcoes(true)
-                      setErroOpcoes("")
-                      setRevisaoOpcoes((valor) => valor + 1)
-                    }}
-                  >
-                    Tentar novamente
-                  </Button>
-                </div>
-              )}
-              <div>
-                <div className="mb-2 flex items-center justify-between">
-                  <h4 className="text-sm font-semibold">Itens da venda</h4>
-                  <button
-                    type="button"
+                    className="justify-self-start"
+                    disabled={pagamentos.length >= 12}
                     onClick={() =>
-                      setItems((atuais) => [
-                        ...atuais,
+                      setPagamentos((v) => [
+                        ...v,
                         {
-                          idProduto: null,
-                          idVariacao: null,
-                          produto: "",
-                          codigo: "",
-                          variacao: "",
-                          quantidade: 1,
-                          unitario: 0,
+                          chave: crypto.randomUUID(),
+                          conta: 0,
+                          forma: "",
+                          valor: "",
                         },
                       ])
                     }
-                    className="flex items-center gap-1 text-xs font-semibold text-emerald-800 hover:text-emerald-950"
                   >
-                    <Plus size={14} /> Adicionar item
-                  </button>
-                </div>
-                <div className="space-y-2">
-                  {items.map((item, index) => {
-                    const produtoSelecionado = opcoesAtuais.produtos.find(
-                      (produto) => produto.id === item.idProduto,
-                    )
-                    const opcoesVariacao = produtoSelecionado?.variacoes ?? []
-                    return (
-                      <div
-                        key={index}
-                        className="grid grid-cols-1 items-end gap-2 rounded-lg border border-border/70 p-3 sm:grid-cols-[minmax(0,1fr)_76px_112px_32px]"
-                      >
-                        <div
-                          className={`grid min-w-0 gap-2 ${produtoSelecionado?.temGrade ? "sm:grid-cols-2" : "sm:grid-cols-1"}`}
-                        >
-                          <label className="min-w-0 space-y-1 text-xs text-muted-foreground">
-                            Produto
-                            <SearchSelect
-                              label={`Produto do item ${index + 1}`}
-                              value={
-                                item.idProduto ? String(item.idProduto) : ""
-                              }
-                              onValueChange={(valor) => {
-                                const escolhido = opcoesAtuais.produtos.find(
-                                  (produto) => String(produto.id) === valor,
-                                )
-                                setItems((atuais) =>
-                                  atuais.map((linha, pos) =>
-                                    pos === index
-                                      ? {
-                                          ...linha,
-                                          idProduto: escolhido?.id ?? null,
-                                          idVariacao: null,
-                                          variacao: "",
-                                          produto: escolhido?.nome ?? "",
-                                          codigo: escolhido?.codigo ?? "",
-                                          unitario: escolhido
-                                            ? Number(escolhido.preco)
-                                            : 0,
-                                        }
-                                      : linha,
-                                  ),
-                                )
-                              }}
-                              options={opcoesAtuais.produtos.map((produto) => ({
-                                value: String(produto.id),
-                                label: `${produto.codigo} · ${produto.nome}`,
-                              }))}
-                              placeholder="Buscar produto da empresa..."
-                              disabled={!empresaId || carregandoOpcoes}
-                              className="h-9 text-sm text-foreground"
-                            />
-                          </label>
-                          {produtoSelecionado?.temGrade && (
-                            <label className="min-w-0 space-y-1 text-xs text-muted-foreground">
-                              Variação
-                              <SearchSelect
-                                label={`Variação do item ${index + 1}`}
-                                value={
-                                  item.idVariacao ? String(item.idVariacao) : ""
-                                }
-                                onValueChange={(valor) => {
-                                  const variacao = opcoesVariacao.find(
-                                    (opcao) => String(opcao.id) === valor,
-                                  )
-                                  const nomeVariacao = variacao
-                                    ? `${variacao.cor} · ${variacao.tamanho}`
-                                    : ""
-                                  setItems((atuais) =>
-                                    atuais.map((linha, pos) =>
-                                      pos === index
-                                        ? {
-                                            ...linha,
-                                            idVariacao: variacao?.id ?? null,
-                                            variacao: nomeVariacao,
-                                          }
-                                        : linha,
-                                    ),
-                                  )
-                                }}
-                                options={opcoesVariacao.map((variacao) => ({
-                                  value: String(variacao.id),
-                                  label: `${variacao.cor} · ${variacao.tamanho}`,
-                                }))}
-                                placeholder="Selecionar cor/tamanho..."
-                                disabled={!opcoesVariacao.length}
-                                className="h-9 text-sm text-foreground"
-                              />
-                            </label>
-                          )}
-                        </div>
-                        <label className="space-y-1 text-xs text-muted-foreground">
-                          Qtd.
-                          <Input
-                            type="number"
-                            min="0.001"
-                            step="0.001"
-                            value={item.quantidade}
-                            onChange={(event) =>
-                              setItems((atuais) =>
-                                atuais.map((linha, pos) =>
-                                  pos === index
-                                    ? {
-                                        ...linha,
-                                        quantidade: Number(event.target.value),
-                                      }
-                                    : linha,
-                                ),
-                              )
-                            }
-                            className="h-9 px-2 text-right text-sm text-foreground"
-                          />
-                        </label>
-                        <label className="space-y-1 text-xs text-muted-foreground">
-                          Valor un.
-                          <Input
-                            type="number"
-                            min="0"
-                            step="1"
-                            value={item.unitario}
-                            onChange={(event) =>
-                              setItems((atuais) =>
-                                atuais.map((linha, pos) =>
-                                  pos === index
-                                    ? {
-                                        ...linha,
-                                        unitario: Number(event.target.value),
-                                      }
-                                    : linha,
-                                ),
-                              )
-                            }
-                            className="h-9 px-2 text-right text-sm text-foreground"
-                          />
-                        </label>
-                        <button
-                          type="button"
-                          aria-label="Remover item"
-                          disabled={items.length === 1}
-                          onClick={() =>
-                            setItems((atuais) =>
-                              atuais.filter((_, pos) => pos !== index),
-                            )
-                          }
-                          className="mb-1 rounded p-2 text-muted-foreground hover:bg-red-50 hover:text-red-600 disabled:opacity-30"
-                        >
-                          <X size={15} />
-                        </button>
-                      </div>
-                    )
-                  })}
-                </div>
-                {itensDuplicados && (
-                  <p role="alert" className="mt-2 text-xs text-destructive">
-                    Cada combinação de produto e variação deve aparecer uma
-                    única vez na venda.
+                    Adicionar pagamento
+                  </Button>
+                  <p aria-live="polite">
+                    Recebido {moeda(recebido)} ·{" "}
+                    <strong>
+                      Valor restante{" "}
+                      {moeda(restante > BigInt(0) ? restante : BigInt(0))}
+                    </strong>
+                    {restante < BigInt(0) && (
+                      <span className="text-destructive">
+                        {" "}
+                        · Valor acima do total: {moeda(-restante)}. Ajuste o
+                        valor recebido.
+                      </span>
+                    )}
                   </p>
-                )}
-                {!opcoesAtuais.produtos.length &&
-                  !carregandoOpcoes &&
-                  !erroOpcoes && (
-                    <p className="rounded-lg border border-dashed px-3 py-3 text-sm text-muted-foreground">
-                      Nenhum produto ativo e habilitado para venda foi
-                      encontrado para esta empresa. Use a busca ou cadastre o
-                      produto em Produtos.
-                    </p>
+                  {restante > BigInt(0) && (
+                    <>
+                      <Campo texto="Condição para o valor restante">
+                        <Seletor
+                          valor={condicao}
+                          onChange={selecionarPrazo}
+                          opcoes={opcoes.condicoes}
+                          vazio="Selecione se a venda for a prazo"
+                        />
+                      </Campo>
+                      {!cliente && condicao > 0 && (
+                        <p>Selecione um cliente para vender a prazo.</p>
+                      )}
+                      {vencimentos.map((v, i) => (
+                        <Campo key={i} texto={`Vencimento ${i + 1}`}>
+                          <Input
+                            type="date"
+                            min={opcoes.hoje}
+                            value={v}
+                            onChange={(e) =>
+                              setVencimentos((lista) =>
+                                lista.map((dia, n) =>
+                                  n === i ? e.target.value : dia,
+                                ),
+                              )
+                            }
+                          />
+                        </Campo>
+                      ))}
+                    </>
                   )}
-              </div>
-              <div className="grid gap-4 sm:grid-cols-2">
-                <label className="space-y-1.5 text-sm font-medium">
-                  Desconto (R$)
-                  <Input
-                    type="number"
-                    min="0"
-                    step="1"
-                    value={desconto}
-                    onChange={(event) =>
-                      setDesconto(Number(event.target.value))
-                    }
-                    className="h-10"
-                  />
-                </label>
-                <label className="space-y-1.5 text-sm font-medium">
-                  Frete (R$)
-                  <Input
-                    type="number"
-                    min="0"
-                    step="1"
-                    value={frete}
-                    onChange={(event) => setFrete(Number(event.target.value))}
-                    className="h-10"
-                  />
-                </label>
-                <label className="space-y-1.5 text-sm font-medium">
-                  Acréscimo (R$)
-                  <Input
-                    type="number"
-                    min="0"
-                    step="0.01"
-                    value={acrescimo}
-                    onChange={(event) =>
-                      setAcrescimo(Number(event.target.value))
-                    }
-                    className="h-10"
-                  />
-                </label>
-              </div>
-              <div className="flex items-center justify-between rounded-xl bg-[#173d35]/5 px-4 py-3">
-                <span className="text-sm font-medium text-muted-foreground">
-                  Total da venda
-                </span>
-                <span className="text-xl font-semibold text-[#173d35] tabular-nums">
-                  {moeda(total({ items, desconto, frete, acrescimo }))}
-                </span>
-              </div>
-              <p className="text-xs text-muted-foreground">
-                As setas dos valores monetários avançam R$ 1,00. A quantidade
-                mantém três casas decimais, como no cadastro dos itens de venda.
-              </p>
-            </div>
-            <footer className="flex justify-end gap-2 border-t bg-muted/20 px-5 py-4 sm:px-6">
-              <Button variant="outline" onClick={() => setFormAberto(false)}>
-                Cancelar
+                </>
+              )}
+            </section>
+            <div className="flex flex-wrap gap-2">
+              <Button type="submit" disabled={!!erroFinanceiro}>
+                {ocupado
+                  ? "Aguarde…"
+                  : restante > BigInt(0) && condicao > 0
+                    ? "Confirmar venda e gerar parcelas"
+                    : "Confirmar venda e registrar pagamento"}
               </Button>
               <Button
-                disabled={
-                  salvando ||
-                  !empresaId ||
-                  carregandoOpcoes ||
-                  !todosItensValidos ||
-                  !clienteValido ||
-                  desconto < 0 ||
-                  frete < 0 ||
-                  acrescimo < 0
-                }
-                onClick={salvar}
-                className="bg-[#173d35] text-white hover:bg-[#23584c]"
+                type="button"
+                variant="outline"
+                onClick={() => gravar(false)}
               >
-                {salvando
-                  ? "Salvando..."
-                  : editando
-                    ? "Salvar alterações"
-                    : "Registrar venda"}
+                Salvar rascunho
               </Button>
-            </footer>
-          </section>
-        </div>
+              <Button
+                type="button"
+                variant="ghost"
+                onClick={() => setAberto(false)}
+              >
+                Voltar
+              </Button>
+            </div>
+          </fieldset>
+        </form>
       )}
+      <section className="grid gap-2" aria-label="Vendas recentes">
+        <h2 className="font-semibold">Vendas recentes</h2>
+        {opcoes && !vendas.length && (
+          <p>Nenhuma venda registrada nesta empresa.</p>
+        )}
+        {vendas.map((v) => (
+          <article
+            key={v.id}
+            className="flex flex-wrap items-center justify-between gap-2 rounded-md border p-3"
+          >
+            <div>
+              <strong>{v.numero}</strong>
+              <p className="text-sm">
+                {v.cliente ?? "Consumidor final"} · {rotulo(v.status)} ·{" "}
+                {rotulo(v.statusFinanceiro)} · {moeda(v.total)}
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {v.idPedido ? (
+                <Link className="text-sm underline" href="/vendas/pedidos">
+                  Abrir pedidos comerciais
+                </Link>
+              ) : v.status === "RASCUNHO" ? (
+                <>
+                  <Button
+                    variant="outline"
+                    disabled={ocupado || !!tentativa || aberto || !opcoes}
+                    onClick={() => abrir(v)}
+                  >
+                    Editar rascunho
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    disabled={ocupado || !!tentativa || aberto}
+                    onClick={() => excluir(v)}
+                  >
+                    Excluir rascunho
+                  </Button>
+                </>
+              ) : (
+                <Link
+                  className="text-sm underline"
+                  href={`/vendas/pedidos/cancelamentos?venda=${v.id}`}
+                >
+                  Solicitar ou acompanhar cancelamento
+                </Link>
+              )}
+            </div>
+          </article>
+        ))}
+      </section>
     </div>
   )
 }

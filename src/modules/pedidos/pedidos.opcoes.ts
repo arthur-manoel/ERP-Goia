@@ -2,13 +2,18 @@ import "server-only"
 import { prisma } from "@/lib/prisma"
 import type { Contexto } from "./pedidos.authorization"
 
-export async function consultarOpcoes(ctx: Contexto, busca: string) {
+export async function consultarOpcoes(
+  ctx: Contexto,
+  busca: string,
+  buscaCliente = busca,
+  produtoIds?: number[],
+) {
   const [clientes, catalogo] = await prisma.$transaction([
     prisma.clientes.findMany({
       where: {
         id_empresa: ctx.idEmpresa,
         status: "ATIVO",
-        nome_razao_social: { contains: busca },
+        nome_razao_social: { contains: buscaCliente },
       },
       select: { id: true, nome_razao_social: true },
       orderBy: { nome_razao_social: "asc" },
@@ -18,6 +23,7 @@ export async function consultarOpcoes(ctx: Contexto, busca: string) {
       where: {
         id_empresa: ctx.idEmpresa,
         status: "ATIVO",
+        ...(produtoIds ? { id_produto: { in: produtoIds } } : {}),
         produtos: {
           status: "ATIVO",
           permite_venda: true,
@@ -53,7 +59,7 @@ export async function consultarOpcoes(ctx: Contexto, busca: string) {
         },
       },
       orderBy: { id_produto: "asc" },
-      take: 50,
+      take: produtoIds?.length ?? 50,
     }),
   ])
   return {

@@ -9,6 +9,7 @@ import { calcularCobranca } from "@/modules/recebimentos/recebimentos.saldo"
 import { movimentarNaTransacao } from "@/modules/movimentacoes-estoque/movimentacoes-estoque.repository"
 import { evento } from "@/modules/notificacoes/notificacoes.service"
 import { acesso, exigir } from "./cancelamentos.authorization"
+import { executarBalcao } from "./cancelamentos.balcao"
 import { preparar, type Plano } from "./cancelamentos.plano"
 import type { z } from "zod"
 import type * as schemas from "./cancelamentos.schema"
@@ -25,7 +26,10 @@ export async function pendencias(tx: Tx, ctx: Contexto, id: number) {
   const linhas = await tx.pedido_devolucao_linha.findMany({
     where: {
       id_empresa: ctx.idEmpresa,
-      pedido_entrega_estorno: { id_cancelamento: id },
+      OR: [
+        { pedido_entrega_estorno: { id_cancelamento: id } },
+        { id_cancelamento_venda: id },
+      ],
     },
     include: {
       pedido_devolucao_recebimento: {
@@ -178,7 +182,7 @@ export class ReavaliacaoNecessaria extends ConflictError {}
 export async function executarEstorno(tx: Tx, ctx: Contexto, id: number) {
   const row = await buscar(tx, ctx, id)
   const a = await acesso(tx, ctx)
-  exigir(a.solicitar)
+  exigir(row.id_venda ? a.solicitarVenda : a.solicitar)
   if (row.status !== "AGUARDANDO_EXECUCAO" || row.executado_em)
     throw new ConflictError(
       "A solicitação não está aprovada e disponível para execução.",
@@ -188,11 +192,24 @@ export async function executarEstorno(tx: Tx, ctx: Contexto, id: number) {
   if (row.exige_aprovacao) {
     const decisor = await acesso(tx, { ...ctx, idUsuario: row.id_decisor! })
     exigir(
-      decisor.gerente,
+      row.id_venda ? decisor.gerenteVenda : decisor.gerente,
       "A autorização gerencial não está mais ativa; reavalie a solicitação.",
     )
   }
-  const p = await preparar(tx, ctx, row.id_pedido_cliente, {
+  if (row.id_venda !== null) {
+    await executarBalcao(tx, ctx, row)
+    const pendente = await atualizarConclusao(tx, ctx, id)
+    return {
+      id,
+      status:
+        pendente.devolucao || pendente.financeiro
+          ? "EXECUTADA_PENDENCIAS"
+          : "CONCLUIDA",
+      ...pendente,
+    }
+  }
+  const idPedido = row.id_pedido_cliente!
+  const p = await preparar(tx, ctx, idPedido, {
     tipo: row.tipo as schemas.Escopo["tipo"],
     ...(row.id_entrega ? { idEntrega: row.id_entrega } : {}),
   })
@@ -229,7 +246,7 @@ export async function executarEstorno(tx: Tx, ctx: Contexto, id: number) {
     const estorno = await tx.pedido_entrega_estorno.create({
       data: {
         id_empresa: ctx.idEmpresa,
-        id_pedido_cliente: row.id_pedido_cliente,
+        id_pedido_cliente: idPedido,
         id_cancelamento: id,
         id_entrega: e.id,
         id_usuario: ctx.idUsuario,
@@ -273,7 +290,7 @@ export async function executarEstorno(tx: Tx, ctx: Contexto, id: number) {
     const marker = await tx.pedido_fechamento_estorno.create({
       data: {
         id_empresa: ctx.idEmpresa,
-        id_pedido_cliente: row.id_pedido_cliente,
+        id_pedido_cliente: idPedido,
         id_cancelamento: id,
         id_fechamento: p.fechamento.id,
         id_usuario: ctx.idUsuario,
@@ -290,7 +307,7 @@ export async function executarEstorno(tx: Tx, ctx: Contexto, id: number) {
         ? "PARCIALMENTE_ENTREGUE"
         : p.pedido.status
   const depois = await tx.pedido_cliente.update({
-    where: { id: row.id_pedido_cliente, id_empresa: ctx.idEmpresa },
+    where: { id: idPedido, id_empresa: ctx.idEmpresa },
     data: {
       status,
       versao: { increment: 1 },
@@ -301,14 +318,14 @@ export async function executarEstorno(tx: Tx, ctx: Contexto, id: number) {
   })
   await tx.pedido_cliente_historico.create({
     data: {
-      id_pedido_cliente: row.id_pedido_cliente,
+      id_pedido_cliente: idPedido,
       id_usuario: ctx.idUsuario,
       status_anterior: p.pedido.status,
       status_novo: status,
       observacao: `${row.tipo}: solicitação ${id}. ${row.motivo}`,
     },
   })
-  await auditar(tx, ctx, "pedido_cliente", row.id_pedido_cliente, p.pedido, {
+  await auditar(tx, ctx, "pedido_cliente", idPedido, p.pedido, {
     ...depois,
     idCancelamento: id,
     producoesComprasConsumos: "PRESERVADOS",
@@ -415,7 +432,10 @@ export async function receberDevolucao(
     where: {
       id: input.idLinha,
       id_empresa: ctx.idEmpresa,
-      pedido_entrega_estorno: { id_cancelamento: id },
+      OR: [
+        { pedido_entrega_estorno: { id_cancelamento: id } },
+        { id_cancelamento_venda: id },
+      ],
     },
     include: { movimentacao_estoque: true, pedido_devolucao_recebimento: true },
   })
@@ -468,12 +488,12 @@ export async function destinarAvaria(
   id: number,
   input: z.infer<typeof schemas.destinacaoSchema>,
 ) {
+  const row = await buscar(tx, ctx, id)
   const a = await acesso(tx, ctx)
   exigir(
-    a.editarEstoque && a.gerente,
+    a.editarEstoque && (row.id_venda ? a.gerenteVenda : a.gerente),
     "A destinação de avaria exige estoque e autorização gerencial ativa.",
   )
-  const row = await buscar(tx, ctx, id)
   if (!row.executado_em || row.status !== "EXECUTADA_PENDENCIAS")
     throw new ConflictError("Não há estorno com pendências em execução.")
   const r = await tx.pedido_devolucao_recebimento.findFirst({
@@ -482,7 +502,10 @@ export async function destinarAvaria(
       id_empresa: ctx.idEmpresa,
       condicao: "AVARIADA",
       pedido_devolucao_linha: {
-        pedido_entrega_estorno: { id_cancelamento: id },
+        OR: [
+          { pedido_entrega_estorno: { id_cancelamento: id } },
+          { id_cancelamento_venda: id },
+        ],
       },
     },
     include: {
@@ -565,6 +588,32 @@ export async function reembolsar(
     throw new ValidationError(
       "A data deve estar entre a constituição da restituição e hoje.",
     )
+  if (row.id_venda !== null) {
+    if (!input.idPagamentoOriginal)
+      throw new ValidationError("Selecione o pagamento original do reembolso.")
+    const original = await tx.pagamentos_receber.findFirst({
+      where: {
+        id: input.idPagamentoOriginal,
+        id_empresa: ctx.idEmpresa,
+        id_conta_receber: credito.id_conta_receber,
+        status: "CONFIRMADO",
+      },
+      select: { id: true, valor: true },
+    })
+    if (!original)
+      throw new NotFoundError("Pagamento original não encontrado nesta conta.")
+    const anteriores = await tx.pedido_reembolso.aggregate({
+      where: { id_empresa: ctx.idEmpresa, id_pagamento_original: original.id },
+      _sum: { valor: true },
+    })
+    if (valor.gt(original.valor.minus(anteriores._sum.valor ?? 0)))
+      throw new ConflictError(
+        "O valor supera o saldo reembolsável do pagamento original.",
+      )
+  } else if (input.idPagamentoOriginal)
+    throw new ValidationError(
+      "Selecione o fluxo de reembolso da venda da loja.",
+    )
   const banco = await tx.contas_bancarias.findFirst({
     where: {
       id: input.idContaBancaria,
@@ -578,6 +627,7 @@ export async function reembolsar(
     data: {
       id_empresa: ctx.idEmpresa,
       id_credito: credito.id,
+      id_pagamento_original: input.idPagamentoOriginal,
       id_conta_bancaria: banco.id,
       id_usuario: ctx.idUsuario,
       valor,

@@ -70,6 +70,44 @@ it("reconcilia saldo nulo sem recebimentos e registra antes/depois", async () =>
 })
 
 it.each([
+  ["ENTREGUE", "ABERTO", "47"],
+  ["CANCELADA", "CANCELADO", "0"],
+] as const)(
+  "preserva o saldo após o estorno da venda %s ao editar a descrição",
+  async (estadoVenda, situacao, saldo) => {
+    const saldoAposEstorno = new Prisma.Decimal(saldo)
+    db.contas_receber.findFirst.mockResolvedValue({
+      ...row,
+      saldo: saldoAposEstorno,
+      situacao,
+    })
+    db.venda.findFirst.mockResolvedValue({
+      ...sale,
+      canal_venda: "BALCAO",
+      id_pedido_cliente: null,
+      status: estadoVenda,
+      data_entrega: new Date("2026-10-24T12:00:00Z"),
+    })
+    db.contas_receber.update.mockImplementation(async ({ data }) => ({
+      ...row,
+      saldo: saldoAposEstorno,
+      situacao,
+      ...data,
+    }))
+
+    const resposta = await patch({ descricao: "Descrição corrigida" })
+
+    expect(resposta.status).toBe(200)
+    expect((await resposta.json()).data.saldo).toBe(saldo)
+    expect(db.contas_receber.update.mock.calls[0][0].data).toEqual({
+      descricao: "Descrição corrigida",
+      data_atualizacao: expect.any(Date),
+    })
+    expect(db.pagamentos_receber.aggregate).not.toHaveBeenCalled()
+  },
+)
+
+it.each([
   [30, "67", "PARCIAL"],
   [97, "0", "PAGO"],
 ])(
