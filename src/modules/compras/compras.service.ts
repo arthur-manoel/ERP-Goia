@@ -54,6 +54,7 @@ import {
 } from "./compras.regras"
 import type {
   CriarCompraInput,
+  PrevisaoEntregaInput,
   CriarNotaInput,
   CriarPedidoInput,
   CriarRequisicaoInput,
@@ -95,6 +96,30 @@ type Movimento = {
   produtos: { codigo: string; nome: string }
 }
 
+type SituacaoPrazoCompra =
+  | "NO_PRAZO"
+  | "EM_ATRASO"
+  | "PENDENTE_NO_PRAZO"
+  | "PENDENTE_EM_ATRASO"
+  | "SEM_PREVISAO"
+
+function situacaoPrazoCompra(
+  compra: { status: string; data_entrega_prevista: Date | null },
+  recebimento: "PENDENTE" | "PARCIAL" | "TOTAL",
+  concluidaEm: Date | null,
+): SituacaoPrazoCompra | null {
+  if (compra.status === "CANCELADA" || compra.status === "RASCUNHO") return null
+  if (!compra.data_entrega_prevista) return "SEM_PREVISAO"
+  const prevista = formatarDiaCivil(compra.data_entrega_prevista)
+  if (recebimento === "TOTAL") {
+    if (!concluidaEm) return null
+    return formatarDiaCivil(concluidaEm) <= prevista ? "NO_PRAZO" : "EM_ATRASO"
+  }
+  return formatarDiaCivil(new Date()) <= prevista
+    ? "PENDENTE_NO_PRAZO"
+    : "PENDENTE_EM_ATRASO"
+}
+
 /** Consulta por lote, sem agregar linhas de variações distintas do mesmo produto. */
 async function recebidosPorCompra(
   tx: Transaction,
@@ -126,6 +151,30 @@ async function recebidosPorCompra(
       ),
     )
   return mapa
+}
+
+async function ultimosRecebimentosPorCompra(
+  tx: Transaction,
+  idEmpresa: number,
+  ids: number[],
+) {
+  const datas = new Map<number, Date>()
+  if (!ids.length) return datas
+  const movimentos = await tx.movimentacao_estoque.findMany({
+    where: {
+      id_empresa: idEmpresa,
+      origem_tipo: ORIGEM_RECEBIMENTO,
+      origem_id: { in: ids },
+      tipo: "ENTRADA_NF",
+    },
+    orderBy: [{ data_movimentacao: "desc" }, { id: "desc" }],
+    select: { origem_id: true, data_movimentacao: true },
+  })
+  for (const movimento of movimentos) {
+    if (movimento.origem_id !== null && !datas.has(movimento.origem_id))
+      datas.set(movimento.origem_id, movimento.data_movimentacao)
+  }
+  return datas
 }
 
 /** Compras ENTREGUE do modelo antigo (sem entradas no livro) contam como integralmente recebidas. */
@@ -762,13 +811,28 @@ const incluirCompra = {
 function apresentarCompra(
   c: Prisma.comprasGetPayload<{ include: typeof incluirCompra }>,
   recebido: Recebido,
+  dataConclusao: Date | null = null,
 ) {
+  const recebimento = situacaoRecebimento(
+    c.compra_itens.map((i) => ({
+      pedida: qtd(i.quantidade),
+      recebida: recebido.get(i.id) ?? "0.000",
+    })),
+  )
   return {
     id: c.id,
     codigo: c.codigo,
     status: c.status,
     origem: c.origem,
     dataEmissao: c.data_emissao.toISOString(),
+    dataEntregaPrevista: c.data_entrega_prevista
+      ? formatarDiaCivil(c.data_entrega_prevista)
+      : null,
+    dataRecebimentoConcluido:
+      recebimento === "TOTAL" && dataConclusao
+        ? dataConclusao.toISOString()
+        : null,
+    situacaoPrazo: situacaoPrazoCompra(c, recebimento, dataConclusao),
     dataAtualizacao: c.data_atualizacao.toISOString(),
     fornecedor: {
       id: c.fornecedores.id,
@@ -784,12 +848,7 @@ function apresentarCompra(
       c.compra_itens.map((i) => dinheiro(i.valor_total)),
     ),
     notasFiscais: c._count.nota_fiscal,
-    recebimento: situacaoRecebimento(
-      c.compra_itens.map((i) => ({
-        pedida: qtd(i.quantidade),
-        recebida: recebido.get(i.id) ?? "0.000",
-      })),
-    ),
+    recebimento,
   }
 }
 
@@ -827,6 +886,7 @@ async function carregarCompra(tx: Transaction, ctx: Contexto, id: number) {
       id_empresa: ctx.idEmpresa,
       origem_tipo: ORIGEM_RECEBIMENTO,
       origem_id: id,
+      tipo: "ENTRADA_NF",
     },
     orderBy: { id: "asc" },
     include: {
@@ -885,8 +945,24 @@ function historicoRecebimentos(movimentos: Movimento[]) {
 
 function detalheCompra(c: Awaited<ReturnType<typeof carregarCompra>>) {
   const recebido = recebidoDaCompra(c)
+  const total = situacaoRecebimento(
+    c.compra_itens.map((i) => ({
+      pedida: qtd(i.quantidade),
+      recebida: recebido.get(i.id) ?? "0.000",
+    })),
+  )
+  const dataConclusao =
+    total === "TOTAL"
+      ? c.movimentos.reduce<Date | null>(
+          (maisRecente, movimento) =>
+            !maisRecente || movimento.data_movimentacao > maisRecente
+              ? movimento.data_movimentacao
+              : maisRecente,
+          null,
+        )
+      : null
   return {
-    ...apresentarCompra(c, recebido),
+    ...apresentarCompra(c, recebido, dataConclusao),
     pedido: c.pedido_compra
       ? { id: c.pedido_compra.id, numero: c.pedido_compra.numero }
       : null,
@@ -985,10 +1061,26 @@ export function listarCompras(ctx: Contexto, input: ListarComprasInput) {
       ctx.idEmpresa,
       linhas.map((c) => c.id),
     )
+    const datasRecebimento = await ultimosRecebimentosPorCompra(
+      tx,
+      ctx.idEmpresa,
+      linhas.map((c) => c.id),
+    )
     return {
-      compras: linhas.map((c) =>
-        apresentarCompra(c, recebidoEfetivo(c, livro.get(c.id))),
-      ),
+      compras: linhas.map((c) => {
+        const recebido = recebidoEfetivo(c, livro.get(c.id))
+        const total = situacaoRecebimento(
+          c.compra_itens.map((i) => ({
+            pedida: qtd(i.quantidade),
+            recebida: recebido.get(i.id) ?? "0.000",
+          })),
+        )
+        return apresentarCompra(
+          c,
+          recebido,
+          total === "TOTAL" ? (datasRecebimento.get(c.id) ?? null) : null,
+        )
+      }),
       paginacao: paginacao(input.pagina, input.limite, total),
       resumo: {
         porStatus: contar(porStatus),
@@ -1105,12 +1197,44 @@ export function criarCompra(ctx: Contexto, input: CriarCompraInput) {
         chave_criacao: chave,
         hash_criacao: hash,
         data_emissao: new Date(),
+        data_entrega_prevista: input.dataEntregaPrevista
+          ? dia(input.dataEntregaPrevista)
+          : null,
         observacao: input.observacao || null,
         compra_itens: { create: itens },
       },
     })
     const depois = detalheCompra(await carregarCompra(tx, ctx, criada.id))
     await auditar(tx, ctx, "compras", criada.id, null, depois)
+    return { compra: depois }
+  })
+}
+
+export function atualizarPrevisaoEntrega(
+  ctx: Contexto,
+  id: number,
+  dataEntregaPrevista: PrevisaoEntregaInput["dataEntregaPrevista"],
+) {
+  return gravacao(ctx, async (tx) => {
+    const atual = await carregarCompra(tx, ctx, id)
+    if (atual.status === "CANCELADA" || atual.status === "RASCUNHO")
+      throw conflito(
+        "Informe previsão somente para compra emitida ou entregue.",
+      )
+    const antes = detalheCompra(atual)
+    const resultado = await tx.compras.updateMany({
+      where: { id, id_empresa: ctx.idEmpresa, status: atual.status },
+      data: {
+        data_entrega_prevista: dataEntregaPrevista
+          ? dia(dataEntregaPrevista)
+          : null,
+        data_atualizacao: new Date(),
+      },
+    })
+    if (resultado.count !== 1)
+      throw conflito("A compra foi alterada por outra operação.")
+    const depois = detalheCompra(await carregarCompra(tx, ctx, id))
+    await auditar(tx, ctx, "compras", id, antes, depois)
     return { compra: depois }
   })
 }

@@ -196,6 +196,8 @@ export const compras = {
     const input = validar(s.acaoCompraSchema, await corpo(request))
     const id = await idDaRota(context)
     if (input.acao === "cancelar") return svc.acaoCompra(ctx, id, input.acao)
+    if (input.acao === "previsao_entrega")
+      return svc.atualizarPrevisaoEntrega(ctx, id, input.dataEntregaPrevista)
     if (input.acao === "prever_plano")
       return svc.preverPlanoCompra(ctx, id, input)
     return svc.confirmarCompra(ctx, id, input)

@@ -193,6 +193,7 @@ model compras {
   origem                  compras_origem  @default(MANUAL)
   status                  compras_status  @default(RASCUNHO)
   data_emissao            DateTime        @db.DateTime(0)
+  data_entrega_prevista   DateTime?       @db.Date
   observacao              String?         @db.VarChar(255)
   data_cadastro           DateTime        @default(now()) @db.Timestamp(0)
   data_atualizacao        DateTime        @default(now()) @db.Timestamp(0)
