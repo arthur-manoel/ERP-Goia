@@ -191,6 +191,7 @@ export const criarCompraSchema = z
     idPedidoCompra: idSchema.nullable().optional(),
     idFornecedor: idSchema.nullable().optional(),
     idLocalEstoque: idSchema,
+    dataEntregaPrevista: diaSchema.nullable().optional(),
     observacao: texto(255),
     itens: z.array(itemPedido).max(200).superRefine(itensUnicos).optional(),
   })
@@ -272,12 +273,22 @@ const dadosPlano = {
 }
 export const acaoCompraSchema = z.discriminatedUnion("acao", [
   z.object({ acao: z.literal("cancelar") }).strict(),
+  z
+    .object({
+      acao: z.literal("previsao_entrega"),
+      dataEntregaPrevista: diaSchema.nullable(),
+    })
+    .strict(),
   z.object({ acao: z.literal("prever_plano"), ...dadosPlano }).strict(),
   z.object({ acao: z.literal("confirmar"), ...dadosPlano }).strict(),
 ])
 export type PlanoCompraInput = Pick<
   Extract<z.infer<typeof acaoCompraSchema>, { acao: "confirmar" }>,
   "idCategoria" | "vencimentos"
+>
+export type PrevisaoEntregaInput = Extract<
+  z.infer<typeof acaoCompraSchema>,
+  { acao: "previsao_entrega" }
 >
 
 // -------------------------------------------------------------- nota fiscal
