@@ -1078,7 +1078,7 @@ export function listarCompras(ctx: Contexto, input: ListarComprasInput) {
         return apresentarCompra(
           c,
           recebido,
-          total === "TOTAL" ? datasRecebimento.get(c.id) ?? null : null,
+          total === "TOTAL" ? (datasRecebimento.get(c.id) ?? null) : null,
         )
       }),
       paginacao: paginacao(input.pagina, input.limite, total),
@@ -1218,7 +1218,9 @@ export function atualizarPrevisaoEntrega(
   return gravacao(ctx, async (tx) => {
     const atual = await carregarCompra(tx, ctx, id)
     if (atual.status === "CANCELADA" || atual.status === "RASCUNHO")
-      throw conflito("Informe previsão somente para compra emitida ou entregue.")
+      throw conflito(
+        "Informe previsão somente para compra emitida ou entregue.",
+      )
     const antes = detalheCompra(atual)
     const resultado = await tx.compras.updateMany({
       where: { id, id_empresa: ctx.idEmpresa, status: atual.status },
