@@ -55,8 +55,8 @@ export function FormularioLogin({ retorno = "/" }: { retorno?: string }) {
     >
       <FieldGroup>
         <Field data-invalid={!!form.formState.errors.usuario}>
-          <FieldLabel htmlFor="usuario">Usuário</FieldLabel>
-          <InputGroup className="h-11">
+          <FieldLabel htmlFor="usuario">E-mail</FieldLabel>
+          <InputGroup className="h-11 border-muted-foreground focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-foreground">
             <InputGroupAddon>
               <UserRound />
             </InputGroupAddon>
@@ -65,7 +65,7 @@ export function FormularioLogin({ retorno = "/" }: { retorno?: string }) {
               autoComplete="username"
               autoCapitalize="none"
               spellCheck={false}
-              placeholder="E-mail ou nome de usuário"
+              inputMode="email"
               {...form.register("usuario")}
               aria-invalid={!!form.formState.errors.usuario}
               aria-describedby={
@@ -81,7 +81,7 @@ export function FormularioLogin({ retorno = "/" }: { retorno?: string }) {
         </Field>
         <Field data-invalid={!!form.formState.errors.senha}>
           <FieldLabel htmlFor="senha">Senha</FieldLabel>
-          <InputGroup className="h-11">
+          <InputGroup className="h-11 border-muted-foreground focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-foreground">
             <InputGroupAddon>
               <LockKeyhole />
             </InputGroupAddon>
@@ -89,7 +89,6 @@ export function FormularioLogin({ retorno = "/" }: { retorno?: string }) {
               id="senha"
               autoComplete="current-password"
               type={mostrarSenha ? "text" : "password"}
-              placeholder="Digite sua senha"
               {...form.register("senha")}
               aria-invalid={!!form.formState.errors.senha}
               aria-describedby={
@@ -101,6 +100,7 @@ export function FormularioLogin({ retorno = "/" }: { retorno?: string }) {
                 aria-label={mostrarSenha ? "Ocultar senha" : "Mostrar senha"}
                 aria-pressed={mostrarSenha}
                 size="icon-sm"
+                className="focus-visible:outline-2 focus-visible:outline-foreground"
                 onClick={() => setMostrarSenha((value) => !value)}
               >
                 {mostrarSenha ? <EyeOff /> : <Eye />}
@@ -121,7 +121,7 @@ export function FormularioLogin({ retorno = "/" }: { retorno?: string }) {
       )}
       <Button
         type="submit"
-        className="h-11 w-full"
+        className="h-11 w-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-foreground"
         disabled={form.formState.isSubmitting}
       >
         {form.formState.isSubmitting ? (
