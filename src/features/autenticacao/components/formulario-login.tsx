@@ -36,8 +36,9 @@ export function FormularioLogin({ retorno = "/" }: { retorno?: string }) {
     <form
       method="post"
       noValidate
+      onChange={() => setErro("")}
+      onSubmitCapture={() => setErro("")}
       onSubmit={form.handleSubmit(async ({ usuario, senha }) => {
-        setErro("")
         try {
           await entrar(usuario, senha)
           router.replace(retornoSeguro(retorno))
@@ -56,7 +57,7 @@ export function FormularioLogin({ retorno = "/" }: { retorno?: string }) {
       <FieldGroup>
         <Field data-invalid={!!form.formState.errors.usuario}>
           <FieldLabel htmlFor="usuario">E-mail</FieldLabel>
-          <InputGroup className="h-11 border-muted-foreground focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-foreground">
+          <InputGroup className="h-11 border-muted-foreground focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-foreground focus-within:outline-solid">
             <InputGroupAddon>
               <UserRound />
             </InputGroupAddon>
@@ -81,7 +82,7 @@ export function FormularioLogin({ retorno = "/" }: { retorno?: string }) {
         </Field>
         <Field data-invalid={!!form.formState.errors.senha}>
           <FieldLabel htmlFor="senha">Senha</FieldLabel>
-          <InputGroup className="h-11 border-muted-foreground focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-foreground">
+          <InputGroup className="h-11 border-muted-foreground focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-foreground focus-within:outline-solid">
             <InputGroupAddon>
               <LockKeyhole />
             </InputGroupAddon>
@@ -100,7 +101,7 @@ export function FormularioLogin({ retorno = "/" }: { retorno?: string }) {
                 aria-label={mostrarSenha ? "Ocultar senha" : "Mostrar senha"}
                 aria-pressed={mostrarSenha}
                 size="icon-sm"
-                className="focus-visible:outline-2 focus-visible:outline-foreground"
+                className="focus-visible:outline-2 focus-visible:outline-foreground focus-visible:outline-solid"
                 onClick={() => setMostrarSenha((value) => !value)}
               >
                 {mostrarSenha ? <EyeOff /> : <Eye />}
@@ -115,13 +116,15 @@ export function FormularioLogin({ retorno = "/" }: { retorno?: string }) {
         </Field>
       </FieldGroup>
       {erro && (
-        <Alert variant="destructive" role="alert">
-          <AlertDescription>{erro}</AlertDescription>
+        <Alert role="alert" className="border-destructive">
+          <AlertDescription className="text-foreground">
+            {erro}
+          </AlertDescription>
         </Alert>
       )}
       <Button
         type="submit"
-        className="h-11 w-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-foreground"
+        className="h-11 w-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-foreground focus-visible:outline-solid"
         disabled={form.formState.isSubmitting}
       >
         {form.formState.isSubmitting ? (

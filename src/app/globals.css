@@ -128,3 +128,15 @@
     @apply font-sans;
   }
 }
+
+@media print {
+  html:has(.aviso-publico),
+  body:has(.aviso-publico) {
+    /* O seletor de tema aplica color-scheme diretamente ao html. */
+    color-scheme: light !important;
+    background: white;
+    --background: white;
+    --foreground: black;
+    --muted-foreground: black;
+  }
+}

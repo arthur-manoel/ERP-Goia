@@ -13,7 +13,7 @@ type DocumentoProps = {
 
 export function Documento({ titulo, descricao, children }: DocumentoProps) {
   return (
-    <main className="mx-auto w-full max-w-3xl space-y-7 px-5 py-8 sm:px-10 print:max-w-none print:bg-background print:p-0 print:text-foreground print:[--background:white] print:[--foreground:black] print:[--muted-foreground:black]">
+    <main className="aviso-publico mx-auto w-full max-w-3xl space-y-7 px-5 py-8 sm:px-10 print:max-w-none print:p-0">
       <header className="flex flex-wrap items-center justify-between gap-3">
         <span className="inline-flex items-center gap-2 font-semibold">
           <Factory aria-hidden="true" className="size-5" /> ERP Goia
@@ -38,7 +38,7 @@ export function Documento({ titulo, descricao, children }: DocumentoProps) {
       </p>
       <nav
         aria-label="Navegação"
-        className="flex flex-wrap gap-x-6 gap-y-2 border-t pt-4 text-sm font-medium underline underline-offset-4 print:hidden [&_a]:py-2 [&_a]:focus-visible:outline-2 [&_a]:focus-visible:outline-offset-2"
+        className="flex flex-wrap gap-x-6 gap-y-2 border-t pt-4 text-sm font-medium underline underline-offset-4 print:hidden [&_a]:py-2 [&_a]:focus-visible:outline-2 [&_a]:focus-visible:outline-offset-2 [&_a]:focus-visible:outline-foreground"
       >
         <Link href="/login" prefetch={false}>
           Voltar ao login

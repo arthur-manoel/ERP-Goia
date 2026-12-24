@@ -76,6 +76,27 @@ try {
         },
       )
     await t.test(
+      "avisos públicos são iguais com e sem sessão válida",
+      async () => {
+        const token = tokens.vendas
+        const empresa = cenario.usuarios.vendas.empresas[0].id
+        for (const path of ["/privacidade", "/termos"]) {
+          const publico = await fetch(http.base + path)
+          const autenticado = await fetch(http.base + path, {
+            headers: {
+              Authorization: `Bearer ${token}`,
+              "X-Empresa-Id": String(empresa),
+            },
+          })
+          assert.equal(publico.status, 200)
+          assert.equal(autenticado.status, 200)
+          assert.equal(autenticado.headers.get("set-cookie"), null)
+          assert.ok((await autenticado.text()) === (await publico.text()))
+        }
+        await call("/api/auth/empresas", token)
+      },
+    )
+    await t.test(
       "vendas e financeiro acessam operação permitida, estoque continua 403",
       async () => {
         for (const [key, path] of [

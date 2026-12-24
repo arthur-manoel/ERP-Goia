@@ -31,8 +31,8 @@ export default function Privacidade() {
           anonimização, bloqueio ou exclusão. Pode questionar o uso dos dados,
           pedir revisão de decisões automatizadas, saber se pode recusar o
           consentimento e com que consequências, ou revogá-lo. Também pode
-          recorrer à Autoridade Nacional de Proteção de Dados e aos órgãos de
-          defesa do consumidor.
+          recorrer à Agência Nacional de Proteção de Dados (ANPD) e aos órgãos
+          de defesa do consumidor.
         </p>
       </section>
       <section>
@@ -58,6 +58,11 @@ export default function Privacidade() {
           O sistema usa uma representação protegida da senha, dados de sessão e
           registros de operações com autor e horário para controlar acessos,
           investigar erros e conferir alterações.
+        </p>
+        <p>
+          Se você usa uma conta em mais de uma empresa, as empresas vinculadas
+          usam o mesmo nome e e-mail para identificar você e administrar seu
+          acesso.
         </p>
       </section>
       <section>
@@ -85,9 +90,9 @@ export default function Privacidade() {
       <section>
         <h2>Cookies e dados no navegador</h2>
         <p>
-          Para funcionários, o acesso fica na memória por até 15 minutos. Um
-          cookie protegido permite renovar a sessão por até sete dias a cada
-          renovação. Sair com sucesso encerra essa sessão.
+          O token de acesso do funcionário fica na memória do navegador e vale
+          por até 15 minutos. Um cookie protegido permite renovar a sessão por
+          até sete dias a cada renovação. Sair com sucesso encerra essa sessão.
         </p>
         <p>
           A aba pode guardar a empresa escolhida e tentativas pendentes de

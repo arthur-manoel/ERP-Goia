@@ -46,7 +46,7 @@ export function CardLogin({ retorno }: { retorno?: string }) {
       </Alert>
       <nav
         aria-label="Informações do ERP"
-        className="flex flex-wrap justify-center gap-x-6 gap-y-2 text-sm font-medium underline underline-offset-4 [&_a]:py-2 [&_a]:focus-visible:outline-2 [&_a]:focus-visible:outline-offset-2"
+        className="flex flex-wrap justify-center gap-x-6 gap-y-2 text-sm font-medium underline underline-offset-4 [&_a]:py-2 [&_a]:focus-visible:outline-2 [&_a]:focus-visible:outline-offset-2 [&_a]:focus-visible:outline-foreground"
       >
         {[
           ["/privacidade", "Privacidade"],
