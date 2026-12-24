@@ -33,6 +33,9 @@ export function Documento({ titulo, descricao, children }: DocumentoProps) {
         </p>
         {children}
       </article>
+      <p className="text-sm print:hidden">
+        Se abriu este documento em outra aba, feche-a para voltar de onde parou.
+      </p>
       <nav
         aria-label="Navegação"
         className="flex flex-wrap gap-x-6 gap-y-2 border-t pt-4 text-sm font-medium underline underline-offset-4 print:hidden [&_a]:py-2 [&_a]:focus-visible:outline-2 [&_a]:focus-visible:outline-offset-2"

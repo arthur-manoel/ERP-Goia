@@ -10,12 +10,20 @@ test("Avisos públicos independem da empresa e não carregam dados da sessão", 
   const { server, base } = await httpProducao()
   t.after(() => server.kill())
 
-  const login = await (await fetch(base + "/login")).text()
+  const login = await (
+    await fetch(base + "/login?retorno=%2Fcadastros%2Fclientes")
+  ).text()
   for (const [rota, titulo] of [
     ["/privacidade", "Aviso de privacidade"],
     ["/termos", "Termos de uso dos funcionários"],
   ]) {
-    assert.ok(login.includes('href="' + rota + '"'))
+    // A aba original deve preservar a autenticação em andamento e seu destino.
+    const link = login
+      .match(/<a\s[^>]*>/g)
+      ?.find((tag) => tag.includes('href="' + rota + '"'))
+    assert.ok(link)
+    assert.match(link, /target="_blank"/)
+    assert.match(link, /rel="noopener noreferrer"/)
     const resposta = await fetch(base + rota)
     assert.equal(resposta.status, 200)
     assert.equal(resposta.headers.get("set-cookie"), null)

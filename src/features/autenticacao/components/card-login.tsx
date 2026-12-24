@@ -1,4 +1,4 @@
-import { Factory } from "lucide-react"
+import { ExternalLink, Factory } from "lucide-react"
 import Link from "next/link"
 
 import { Alert, AlertDescription } from "@/components/ui/alert"
@@ -48,8 +48,23 @@ export function CardLogin({ retorno }: { retorno?: string }) {
         aria-label="Informações do ERP"
         className="flex flex-wrap justify-center gap-x-6 gap-y-2 text-sm font-medium underline underline-offset-4 [&_a]:py-2 [&_a]:focus-visible:outline-2 [&_a]:focus-visible:outline-offset-2"
       >
-        <Link href="/privacidade">Privacidade</Link>
-        <Link href="/termos">Termos de uso</Link>
+        {[
+          ["/privacidade", "Privacidade"],
+          ["/termos", "Termos de uso"],
+        ].map(([href, titulo]) => (
+          <Link
+            key={href}
+            href={href}
+            target="_blank"
+            rel="noopener noreferrer"
+            prefetch={false}
+            className="inline-flex items-center gap-1"
+          >
+            {titulo}
+            <ExternalLink className="size-4" aria-hidden="true" />
+            <span className="sr-only"> (abre em nova aba)</span>
+          </Link>
+        ))}
       </nav>
     </div>
   )
