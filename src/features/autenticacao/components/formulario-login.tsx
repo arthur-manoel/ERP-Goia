@@ -124,7 +124,7 @@ export function FormularioLogin({ retorno = "/" }: { retorno?: string }) {
       )}
       <Button
         type="submit"
-        className="h-11 w-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-foreground focus-visible:outline-solid"
+        className="h-11 w-full transition-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-foreground focus-visible:outline-solid disabled:opacity-100"
         disabled={form.formState.isSubmitting}
       >
         {form.formState.isSubmitting ? (

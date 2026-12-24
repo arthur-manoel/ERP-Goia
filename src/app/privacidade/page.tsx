@@ -10,15 +10,16 @@ export default function Privacidade() {
   return (
     <Documento
       titulo="Aviso de privacidade"
-      descricao="Informações gerais para clientes, contatos de fornecedores e pessoas que trabalham com o ERP Goia."
+      descricao="Informações para clientes, pessoas que recebem entregas, contatos de fornecedores e quem trabalha com o ERP Goia."
     >
       <section>
         <h2>Como pedir ajuda ou exercer seus direitos</h2>
         <p>
-          Procure o atendimento da empresa que fez seu cadastro ou sua venda,
-          identificada no seu comprovante. Se trabalha com o sistema, procure a
+          Procure a empresa que fez seu cadastro, venda ou entrega. Peça a
+          identificação da empresa e o canal de privacidade no atendimento,
+          mesmo sem comprovante. Se trabalha com o sistema, procure a
           administração da empresa. Você pode fazer o pedido sem entrar no ERP.
-          Peça o canal de privacidade e uma confirmação do atendimento.
+          Peça uma confirmação do atendimento.
         </p>
         <p>
           Informe o que deseja e como podemos responder. A empresa pode
@@ -38,17 +39,23 @@ export default function Privacidade() {
       <section>
         <h2>Dados usados no atendimento</h2>
         <p>
-          Funcionários registram informações que você ou sua organização
-          fornecem. Clientes não precisam criar uma conta. Nome, documento
-          fiscal quando necessário, telefone, e-mail e endereço ajudam a
-          identificar o cliente, emitir documentos, combinar entregas e entrar
+          Funcionários registram informações que você, o cliente ou sua
+          organização fornecem. Clientes não precisam criar uma conta. Nome,
+          documento fiscal quando necessário, telefone, e-mail e endereço ajudam
+          a identificar o cliente, emitir documentos, combinar entregas e entrar
           em contato.
         </p>
         <p>
-          Pedidos, itens, valores, pagamentos, créditos e devoluções formam o
-          histórico da operação. Os dados profissionais e fiscais dos
-          fornecedores e de seus contatos servem para compras, entregas e
-          pagamentos.
+          O pedido pode guardar o nome do destinatário, telefone e endereço de
+          entrega. Para confirmar a entrega e permitir o fechamento do pedido, a
+          empresa registra o nome de quem recebeu os produtos, inclusive quando
+          outra pessoa recebe em nome do cliente.
+        </p>
+        <p>
+          Itens, valores, condições de pagamento, limites de crédito, pagamentos
+          e devoluções fazem parte do cadastro ou do histórico da operação. Os
+          dados profissionais e fiscais dos fornecedores e de seus contatos
+          servem para compras, entregas e pagamentos.
         </p>
       </section>
       <section>
@@ -84,7 +91,9 @@ export default function Privacidade() {
           A necessidade de guarda depende da finalidade e das obrigações
           aplicáveis. Uma solicitação de exclusão pode ter limites, por exemplo
           quando há documentos fiscais ou pagamentos que precisam ser
-          conservados. Inativar um cadastro mantém seu histórico.
+          conservados. Inativar um cadastro mantém seu histórico. Corrigir o
+          cadastro não substitui os dados guardados em pedidos anteriores.
+          Registros de auditoria podem preservar os valores antes da correção.
         </p>
       </section>
       <section>
