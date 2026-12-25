@@ -50,6 +50,7 @@ export function FormularioLogin({ retorno = "/" }: { retorno?: string }) {
           )
           form.resetField("senha")
           setMostrarSenha(false)
+          if (document.activeElement === document.body) form.setFocus("senha")
         }
       })}
       className="space-y-6"

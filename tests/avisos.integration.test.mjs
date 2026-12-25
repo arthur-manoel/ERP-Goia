@@ -32,6 +32,11 @@ test("Avisos públicos independem da empresa e não carregam dados da sessão", 
     assert.ok(html.includes(titulo))
     assert.match(html, /<time dateTime="\d{4}-\d{2}-\d{2}"/i)
     assert.ok(html.includes("Imprimir"))
+    if (rota === "/privacidade") {
+      assert.match(html, /endereço IP/)
+      assert.match(html, /Mesmo depois de sair/)
+      assert.match(html, /nome de quem recebeu uma entrega/)
+    }
     const outra = await fetch(base + rota, {
       headers: { "X-Empresa-Id": "99", Cookie: "sidebar_state=false" },
     })

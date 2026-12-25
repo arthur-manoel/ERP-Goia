@@ -34,6 +34,7 @@ it("descarta a recusa anterior ao corrigir o login e revalidar o e-mail", async 
     await act(async () => form.requestSubmit())
     expect(host.textContent).toContain("Acesso recusado.")
     expect(host.querySelector<HTMLInputElement>("#senha")!.value).toBe("")
+    expect(document.activeElement).toBe(host.querySelector("#senha"))
     await preencher("usuario", "operador")
     await preencher("senha", "teste")
     await act(async () => form.requestSubmit())

@@ -67,6 +67,13 @@ export default function Privacidade() {
           investigar erros e conferir alterações.
         </p>
         <p>
+          Para conferir mudanças em cargos e empresas, a auditoria pode guardar
+          informações do navegador e, quando a conexão passa por um servidor
+          intermediário configurado como confiável, o endereço IP. Em cargos,
+          também pode registrar o identificador da requisição. O sistema usa
+          dados de conexão para limitar o volume de requisições.
+        </p>
+        <p>
           Se você usa uma conta em mais de uma empresa, as empresas vinculadas
           usam o mesmo nome e e-mail para identificar você e administrar seu
           acesso.
@@ -104,11 +111,15 @@ export default function Privacidade() {
           até sete dias a cada renovação. Sair com sucesso encerra essa sessão.
         </p>
         <p>
-          A aba pode guardar a empresa escolhida e tentativas pendentes de
-          operações, inclusive valores e observações, para evitar repetições.
-          Confira os envios antes de fechar a aba ou limpar os dados do
-          navegador. A preferência de menu dura até sete dias e o tema fica no
-          dispositivo até ser alterado ou apagado.
+          A aba pode guardar a empresa escolhida e operações pendentes para
+          evitar repetições. Mesmo depois de sair, valores, observações e o nome
+          de quem recebeu uma entrega podem permanecer na aba até a resolução da
+          pendência ou o fim da sessão da aba. Confira os envios antes de sair e
+          feche as abas ao terminar.
+        </p>
+        <p>
+          A preferência de menu dura até sete dias e o tema fica no dispositivo
+          até ser alterado ou apagado.
         </p>
         <p>
           Estas páginas não usam publicidade nem medição de audiência. Bloquear

@@ -11,16 +11,20 @@ As páginas são estáticas e não consultam a sessão nem o cadastro. Telefone,
 - Validar quem decide o tratamento e as instruções da manutenção. Conferir contratos, localização, suboperadores, acessos, retenção e transferências de hospedagem, banco e cópias. Conferir também registros de acesso do provedor e eventual enquadramento no art. 15 do Marco Civil. O histórico do ERP não substitui esses registros.
 - Revisar com o responsável e atualizar versão e data a cada mudança. Verificar a [LGPD, arts. 6º, 7º, 9º, 16, 18, 37 e 46](https://www.planalto.gov.br/ccivil_03/_ato2015-2018/2018/lei/l13709compilado.htm), [orientações da ANPD](https://www.gov.br/anpd/pt-br/assuntos/titular-de-dados/direito-dos-titulares) e [Marco Civil](https://www.planalto.gov.br/ccivil_03/_ato2011-2014/2014/lei/l12965.htm).
 
+## Registros técnicos
+
+Na criação e alteração de cargos e empresas, a auditoria pode guardar dados do navegador e, em cargos, o identificador da requisição. O IP só integra esses eventos com o respectivo proxy confiável habilitado e endereço válido. Confirmar que o provedor substitui os cabeçalhos de origem antes de habilitar essa opção. O limitador também usa identificadores temporários em memória para controlar o volume de requisições.
+
 ## Navegador
 
 | Recurso | Finalidade e duração |
 | --- | --- |
 | Cookie `refresh_token` | Renovação de sessão em `/api/auth`, HttpOnly, SameSite=Lax, Secure em produção, até 7 dias por rotação. Acesso válido por até 15 minutos na memória. |
 | Cookie `sidebar_state` e localStorage `theme` | Menu por 7 dias e tema até alteração ou limpeza. Preferências sem finalidade publicitária. |
-| sessionStorage | Empresa por usuário na aba e tentativas pendentes de compras, pedidos, vendas, produção, reservas, estoque, cancelamentos, lançamentos e recebimentos. Podem conter identificadores, observações e valores. A preferência é removida ao sair com sucesso. Pendências podem sobreviver à saída até resolução ou encerramento da sessão da aba. |
+| sessionStorage | Empresa por usuário na aba e tentativas pendentes de compras, pedidos, vendas, produção, reservas, estoque, entregas, cancelamentos, lançamentos e recebimentos. Podem conter identificadores, observações, valores e nome de quem recebeu a entrega. A preferência é removida ao sair com sucesso. Pendências podem sobreviver à saída até resolução ou encerramento da sessão da aba. |
 | Web Locks e BroadcastChannel | Coordenação de sessão entre abas durante o uso. |
 
-Não se identificaram tecnologias de publicidade ou medição de audiência na aplicação. A versão não adiciona banner ou rastreadores. Antes de adotar ferramentas opcionais, revisar a necessidade, a escolha por finalidade e a revogação. Conferir scripts injetados pelo provedor no ambiente publicado.
+Não se identificaram uso de IndexedDB, tecnologias de publicidade ou medição de audiência na aplicação. A versão não adiciona banner ou rastreadores. Antes de adotar ferramentas opcionais, revisar a necessidade, a escolha por finalidade e a revogação. Conferir scripts injetados pelo provedor no ambiente publicado.
 
 ## Verificação
 
