@@ -17,7 +17,7 @@ test("Recursos do setor e sessões de funcionários por empresa", async (t) => {
   process.env.ACCESS_TOKEN_SECRET = randomUUID() + randomUUID()
   const hooks = typescript()
   const { prisma } = await import("../src/lib/prisma.ts")
-  const { substituirRecursosSetor } =
+  const { salvar, substituirRecursosSetor } =
     await import("../src/modules/fluxos/fluxos.service.ts")
   let cenario, server
   try {
@@ -104,12 +104,29 @@ test("Recursos do setor e sessões de funcionários por empresa", async (t) => {
         assert.equal((await eventos()).length, 0)
       },
     )
+    const outroVinculo = await prisma.usuario_empresa.create({
+      data: {
+        id_usuario: usuarios.multi.id,
+        id_empresa: empresa,
+        id_cargo: cargo.id,
+        id_setor: setor.id,
+      },
+    })
+    cenario.vinculos.push(outroVinculo.id)
+    const perfilMantido = await login(usuarios.multi)
     await t.test(
       "perda de perfil revoga acesso e renovação mesmo após restaurar o recurso",
       async () => {
         assert.equal(pessoa.role, "VENDAS")
-        assert.equal((await put([])).status, 200)
+        const repetidas = await Promise.all([put([]), put([])])
+        assert.deepEqual(
+          repetidas.map((r) => r.status),
+          [200, 200],
+        )
         assert.equal(await acesso(pessoa), 401)
+        assert.equal(await acesso(perfilMantido), 200)
+        assert.equal((await put(["CLIENTES"])).status, 200)
+        // A resposta pode ter se perdido depois do commit.
         assert.equal((await put(["CLIENTES"])).status, 200)
         assert.equal(await acesso(pessoa), 401)
         const refresh = await fetch(http.base + "/api/auth/refresh", {
@@ -129,7 +146,7 @@ test("Recursos do setor e sessões de funcionários por empresa", async (t) => {
       },
     )
     await t.test(
-      "permissão removida após a autorização inicial reverte a gravação",
+      "permissão ou sessão removida após a autorização inicial impede a gravação",
       async () => {
         const nova = await login(usuarios.vendas)
         // O autor ainda é administrador em outra empresa, mas não nesta.
@@ -138,15 +155,10 @@ test("Recursos do setor e sessões de funcionários por empresa", async (t) => {
           where: { id_usuario: multi.id, id_empresa: empresas[2].id },
           data: { nivel_acesso: "EMPRESA" },
         })
-        const vinculo = await prisma.usuario_empresa.create({
-          data: {
-            id_usuario: multi.id,
-            id_empresa: empresa,
-            id_cargo: cargo.id,
-            nivel_acesso: "EMPRESA",
-          },
+        const vinculo = await prisma.usuario_empresa.update({
+          where: { id: outroVinculo.id },
+          data: { nivel_acesso: "EMPRESA" },
         })
-        cenario.vinculos.push(vinculo.id)
         const sessao = await login(multi)
         const contexto = {
           idUsuario: multi.id,
@@ -176,6 +188,25 @@ test("Recursos do setor e sessões de funcionários por empresa", async (t) => {
           headers: { ...admin.headers, Cookie: admin.cookie },
         })
         assert.equal(logout.status, 200)
+        await assert.rejects(
+          salvar(
+            {
+              ...contexto,
+              idUsuario: gestor.id,
+              pode: { editar: true, excluir: true },
+            },
+            "setor",
+            { ativo: false },
+            setor.id,
+            admin.headers.Authorization.slice(7),
+          ),
+          { status: 401 },
+        )
+        assert.equal(
+          (await prisma.setores.findUniqueOrThrow({ where: { id: setor.id } }))
+            .status,
+          "ATIVO",
+        )
         await assert.rejects(
           substituirRecursosSetor(
             { ...contexto, idUsuario: gestor.id },

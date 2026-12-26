@@ -1,6 +1,6 @@
 "use client"
 
-import { useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { toast } from "sonner"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
@@ -36,6 +36,11 @@ export function DialogoRecursos({
   )
   const [pendente, setPendente] = useState(false)
   const [erro, setErro] = useState("")
+  const alerta = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    if (erro && !pendente) alerta.current?.focus()
+  }, [erro, pendente])
 
   function alternar(recurso: string, marcado: boolean) {
     setSelecionados((atual) => {
@@ -100,9 +105,14 @@ export function DialogoRecursos({
           ))}
         </fieldset>
         {erro && (
-          <Alert className="border-destructive" role="alert">
+          <Alert
+            ref={alerta}
+            tabIndex={-1}
+            className="border-destructive focus-visible:ring-2 focus-visible:ring-foreground"
+            role="alert"
+          >
             <AlertDescription className="text-foreground">
-              <strong>Não foi possível salvar.</strong> {erro}
+              <strong>Não foi possível confirmar as permissões.</strong> {erro}
             </AlertDescription>
           </Alert>
         )}

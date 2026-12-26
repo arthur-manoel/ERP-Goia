@@ -240,6 +240,7 @@ function setup(overrides = {}) {
       if (id === "@/lib/prisma") return { prisma }
       if (id === "@/lib/authorize")
         return {
+          readBearer: () => undefined,
           requireRole: async () => ({ user: { id: 5, role: "PRODUCAO" } }),
         }
       if (id.startsWith("@/")) return load(`src/${id.slice(2)}.ts`)

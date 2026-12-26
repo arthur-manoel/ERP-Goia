@@ -154,13 +154,46 @@ export async function substituirRecursos(
   setor: SetorApi,
   recursos: string[],
 ) {
-  return setorDaResposta(
-    await requisitar(`/api/setores/${setor.id}/recursos`, {
+  const url = `/api/setores/${setor.id}`
+  let resposta: Response
+  try {
+    resposta = await requisitar(`${url}/recursos`, {
       method: "PUT",
       headers: cabecalhosEmpresa(idEmpresa, true),
       body: JSON.stringify({ recursos }),
-    }),
-    setor.id,
+    })
+  } catch (causa) {
+    if (!(causa instanceof TypeError)) throw causa
+    // Uma falha de rede pode ocorrer depois da confirmação no banco.
+    // Consulte a mesma empresa uma vez, sem repetir a escrita.
+    let atual: SetorApi
+    try {
+      atual = await setorDaResposta(
+        await requisitar(url, { headers: cabecalhosEmpresa(idEmpresa) }),
+        setor.id,
+      )
+    } catch (falha) {
+      throw new Error(
+        "Confira a conexão e reabra o setor para verificar as permissões.",
+        { cause: falha },
+      )
+    }
+    if (atuaisIguais(atual.recursos, recursos)) return atual
+    if (!atuaisIguais(atual.recursos, setor.recursos))
+      throw new Error(
+        "As permissões mudaram. Reabra o setor antes de editar novamente.",
+      )
+    throw new Error(
+      "O setor ainda tem as permissões anteriores. Confira a conexão e tente novamente.",
+    )
+  }
+  return setorDaResposta(resposta, setor.id)
+}
+
+function atuaisIguais(atuais: string[], esperados: string[]) {
+  return (
+    atuais.length === esperados.length &&
+    atuais.every((r) => esperados.includes(r))
   )
 }
 

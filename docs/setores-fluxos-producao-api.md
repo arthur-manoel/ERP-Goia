@@ -6,7 +6,7 @@
 
 O login só considera o cargo e o setor quando pertencem à empresa do respectivo vínculo. Se um cadastro antigo apontar para o setor ou cargo de outra empresa, a referência divergente não concede perfil. Confira o vínculo com o administrador da empresa e corrija o cadastro de origem. A validação não altera dados históricos.
 
-A substituição usa `ReadCommitted` e bloqueia empresa, setor e usuários antes da comparação. A sessão de quem opera e a administração na empresa são conferidas na transação. Recursos, revogações e auditoria são confirmados juntos. Não há alteração de estrutura do banco.
+A substituição usa `ReadCommitted` e bloqueia empresa, setor e usuários antes da comparação. A sessão e as permissões de quem opera são conferidas na transação, inclusive no PATCH do setor. Recursos, revogações e auditoria são confirmados juntos. Repetir o PUT com o conjunto de recursos já salvo devolve o setor atual sem registrar uma nova alteração. Não há alteração de estrutura do banco.
 
 Após o build, use um banco local exclusivo de testes com sufixo `_test` e configure `AUTH_TEST_DATABASE_URL` para `node --test tests/auth.integration.test.mjs` e `node --test tests/recursos-setor.integration.test.mjs`.
 

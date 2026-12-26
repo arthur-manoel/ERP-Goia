@@ -6,13 +6,12 @@ import {
   type Contexto,
 } from "../producao/producao.repository"
 import { perfisDosRecursos } from "../auth/auth.role"
-import { verifyAccessToken } from "../auth/auth.service"
 import { ehInativacao } from "./fluxos.regras"
 import { TIPO_SETOR_PADRAO } from "./fluxos.schema"
 import type { Cadastro, Edicao, Listagem } from "./fluxos.schema"
 import type { Transaction } from "../producao/producao.repository"
 import {
-  perfisAntesDeAlterarSetor,
+  prepararEdicaoSetor,
   revogarPerfisAlterados,
 } from "../auth/auth.perfis"
 
@@ -126,13 +125,14 @@ export function salvar(
   tipo: repo.Entidade,
   input: Edicao,
   id?: number,
+  token?: string,
 ) {
   // A edição bloqueia a linha do setor e os usuários afetados. Após esperar
   // pelo usuário, precisa ler e revogar o refresh confirmado pela rotação.
   const isolamento =
     tipo === "setor" && id !== undefined ? "ReadCommitted" : undefined
   return transacao(async (tx) => {
-    if (tipo === "setor" && id !== undefined && input.ativo === false)
+    if (tipo === "setor" && id !== undefined)
       await tx.$queryRaw`SELECT id FROM empresas WHERE id = ${ctx.idEmpresa} FOR UPDATE`
     const antes =
       id === undefined ? undefined : await repo.buscar(tx, ctx, tipo, id)
@@ -187,13 +187,21 @@ export function salvar(
       tipo: tipoSetor,
     }
     const perfis =
-      tipo === "setor" &&
-      antes &&
-      (antes.nome !== dados.nome || (antes.status === "ATIVO") !== dados.ativo)
-        ? await perfisAntesDeAlterarSetor(tx, antes.id, ctx)
+      tipo === "setor" && antes
+        ? await prepararEdicaoSetor(
+            tx,
+            antes.id,
+            ctx,
+            token,
+            inativando
+              ? "inativar"
+              : antes.status === "INATIVO" && dados.ativo
+                ? "ativar"
+                : "editar",
+          )
         : null
     const salvo = await repo.gravar(tx, ctx, tipo, dados, id)
-    if (perfis) await revogarPerfisAlterados(tx, ctx, perfis, "cadastro")
+    if (perfis) await revogarPerfisAlterados(tx, perfis)
     if (tipo === "fluxo" && input.setores)
       await repo.substituirSetores(tx, salvo, input.setores)
     const depois = await detalhe(
@@ -324,13 +332,17 @@ export function substituirRecursosSetor(
         "Os recursos selecionados definem mais de um perfil de acesso. Use recursos de um único perfil.",
       )
     // O login e a renovação usam os mesmos bloqueios por usuário.
-    const perfis = await perfisAntesDeAlterarSetor(tx, id, ctx)
-    const sessao = token ? await verifyAccessToken(token, tx) : null
-    if (!sessao || Number(sessao.id) !== ctx.idUsuario)
-      throw new ProducaoError(401, "Não autenticado.")
-    const antes = await detalhe(tx, ctx, "setor", setor)
+    const perfis = await prepararEdicaoSetor(tx, id, ctx, token, "recursos")
+    const atuais = (await repo.recursosDosSetores(tx, [id])).get(id) ?? []
+    const antes = await detalhe(tx, ctx, "setor", setor, atuais)
+    // O PUT pode ser repetido se a resposta anterior se perdeu.
+    if (
+      atuais.length === recursos.length &&
+      atuais.every((r) => recursos.includes(r))
+    )
+      return { setor: antes }
     await repo.substituirRecursos(tx, id, recursos)
-    await revogarPerfisAlterados(tx, ctx, perfis, "recursos")
+    await revogarPerfisAlterados(tx, perfis)
     const depois = await detalhe(tx, ctx, "setor", setor)
     await repo.auditarCadastro(tx, ctx, "permissoes_setor", id, antes, depois)
     return { setor: depois }
