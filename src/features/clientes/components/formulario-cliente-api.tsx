@@ -3,6 +3,7 @@
 import { useCallback, useState, type FormEvent } from "react"
 import { ZodError } from "zod"
 import { toast } from "sonner"
+import { AvisoCliente } from "@/features/privacidade/aviso-cliente"
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
@@ -282,6 +283,7 @@ export function FormularioClienteApi({
                 {campo("estado", "UF", 2, "text", "Ex.: PE")}
               </div>
             </section>
+            <AvisoCliente />
             {erro && (
               <Alert variant="destructive" role="alert">
                 <AlertDescription>{erro}</AlertDescription>

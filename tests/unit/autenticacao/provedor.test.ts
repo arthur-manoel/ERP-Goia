@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { act, createElement, useEffect, type ReactNode } from "react"
 import { createRoot, type Root } from "react-dom/client"
+import { Providers } from "@/components/providers"
 import { beforeEach, afterEach, expect, it, vi, type Mock } from "vitest"
 import {
   ProvedorAutenticacao,
@@ -137,6 +138,34 @@ afterEach(async () => {
   host.remove()
   vi.unstubAllGlobals()
 })
+it.each(["/privacidade", "/termos"])(
+  "abrir %s com sessão disponível não renova o acesso nem consulta empresas",
+  async (path) => {
+    vi.stubGlobal("matchMedia", () => ({
+      matches: false,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }))
+    sessionStorage.setItem("erp-goia-empresa-ativa:1", "10")
+    const renderizar = async (rota: string) => {
+      router.pathname = rota
+      await act(async () => {
+        root.render(createElement(Providers, null, "Página"))
+      })
+    }
+    await renderizar(path)
+    expect(host.textContent).toContain("Página")
+    expect(chamadas).not.toHaveBeenCalled()
+    expect(sessionStorage.getItem("erp-goia-empresa-ativa:1")).toBe("10")
+    await renderizar("/login")
+    expect(chamadas.mock.calls.map(([url]) => url)).toEqual([
+      "/api/auth/refresh",
+      "/api/auth/empresas",
+    ])
+  },
+)
 it.each(["vendas", "financeiro"])(
   "login de %s descobre e seleciona única empresa sem header de módulo",
   async () => {

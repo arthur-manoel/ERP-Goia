@@ -36,8 +36,9 @@ export function FormularioLogin({ retorno = "/" }: { retorno?: string }) {
     <form
       method="post"
       noValidate
+      onChange={() => setErro("")}
+      onSubmitCapture={() => setErro("")}
       onSubmit={form.handleSubmit(async ({ usuario, senha }) => {
-        setErro("")
         try {
           await entrar(usuario, senha)
           router.replace(retornoSeguro(retorno))
@@ -49,14 +50,15 @@ export function FormularioLogin({ retorno = "/" }: { retorno?: string }) {
           )
           form.resetField("senha")
           setMostrarSenha(false)
+          if (document.activeElement === document.body) form.setFocus("senha")
         }
       })}
       className="space-y-6"
     >
       <FieldGroup>
         <Field data-invalid={!!form.formState.errors.usuario}>
-          <FieldLabel htmlFor="usuario">Usuário</FieldLabel>
-          <InputGroup className="h-11">
+          <FieldLabel htmlFor="usuario">E-mail</FieldLabel>
+          <InputGroup className="h-11 border-muted-foreground focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-foreground focus-within:outline-solid">
             <InputGroupAddon>
               <UserRound />
             </InputGroupAddon>
@@ -65,7 +67,7 @@ export function FormularioLogin({ retorno = "/" }: { retorno?: string }) {
               autoComplete="username"
               autoCapitalize="none"
               spellCheck={false}
-              placeholder="E-mail ou nome de usuário"
+              inputMode="email"
               {...form.register("usuario")}
               aria-invalid={!!form.formState.errors.usuario}
               aria-describedby={
@@ -81,7 +83,7 @@ export function FormularioLogin({ retorno = "/" }: { retorno?: string }) {
         </Field>
         <Field data-invalid={!!form.formState.errors.senha}>
           <FieldLabel htmlFor="senha">Senha</FieldLabel>
-          <InputGroup className="h-11">
+          <InputGroup className="h-11 border-muted-foreground focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-foreground focus-within:outline-solid">
             <InputGroupAddon>
               <LockKeyhole />
             </InputGroupAddon>
@@ -89,7 +91,6 @@ export function FormularioLogin({ retorno = "/" }: { retorno?: string }) {
               id="senha"
               autoComplete="current-password"
               type={mostrarSenha ? "text" : "password"}
-              placeholder="Digite sua senha"
               {...form.register("senha")}
               aria-invalid={!!form.formState.errors.senha}
               aria-describedby={
@@ -101,6 +102,7 @@ export function FormularioLogin({ retorno = "/" }: { retorno?: string }) {
                 aria-label={mostrarSenha ? "Ocultar senha" : "Mostrar senha"}
                 aria-pressed={mostrarSenha}
                 size="icon-sm"
+                className="focus-visible:outline-2 focus-visible:outline-foreground focus-visible:outline-solid"
                 onClick={() => setMostrarSenha((value) => !value)}
               >
                 {mostrarSenha ? <EyeOff /> : <Eye />}
@@ -115,13 +117,15 @@ export function FormularioLogin({ retorno = "/" }: { retorno?: string }) {
         </Field>
       </FieldGroup>
       {erro && (
-        <Alert variant="destructive" role="alert">
-          <AlertDescription>{erro}</AlertDescription>
+        <Alert role="alert" className="border-destructive">
+          <AlertDescription className="text-foreground">
+            {erro}
+          </AlertDescription>
         </Alert>
       )}
       <Button
         type="submit"
-        className="h-11 w-full"
+        className="h-11 w-full transition-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-foreground focus-visible:outline-solid disabled:opacity-100"
         disabled={form.formState.isSubmitting}
       >
         {form.formState.isSubmitting ? (

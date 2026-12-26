@@ -1,4 +1,5 @@
-import { Factory } from "lucide-react"
+import { ExternalLink, Factory } from "lucide-react"
+import Link from "next/link"
 
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import {
@@ -6,7 +7,6 @@ import {
   CardContent,
   CardDescription,
   CardHeader,
-  CardTitle,
 } from "@/components/ui/card"
 import { FormularioLogin } from "./formulario-login"
 
@@ -28,7 +28,7 @@ export function CardLogin({ retorno }: { retorno?: string }) {
 
       <Card className="gap-6 py-6 shadow-sm">
         <CardHeader>
-          <CardTitle>Acesse sua empresa</CardTitle>
+          <h1 className="text-lg font-semibold">Acesse sua empresa</h1>
           <CardDescription>
             Entre com suas credenciais para acessar o painel.
           </CardDescription>
@@ -38,12 +38,34 @@ export function CardLogin({ retorno }: { retorno?: string }) {
         </CardContent>
       </Card>
 
-      <Alert>
+      <Alert role="note">
         <AlertDescription className="text-center text-xs leading-relaxed">
           Esqueceu sua senha ou precisa de acesso? Entre em contato com o
           administrador da sua empresa.
         </AlertDescription>
       </Alert>
+      <nav
+        aria-label="Informações do ERP"
+        className="flex flex-wrap justify-center gap-x-6 gap-y-2 text-sm font-medium underline underline-offset-4 [&_a]:py-2 [&_a]:focus-visible:outline-2 [&_a]:focus-visible:outline-offset-2 [&_a]:focus-visible:outline-foreground"
+      >
+        {[
+          ["/privacidade", "Privacidade"],
+          ["/termos", "Termos de uso"],
+        ].map(([href, titulo]) => (
+          <Link
+            key={href}
+            href={href}
+            target="_blank"
+            rel="noopener noreferrer"
+            prefetch={false}
+            className="inline-flex items-center gap-1"
+          >
+            {titulo}
+            <ExternalLink className="size-4" aria-hidden="true" />
+            <span className="sr-only"> (abre em nova aba)</span>
+          </Link>
+        ))}
+      </nav>
     </div>
   )
 }

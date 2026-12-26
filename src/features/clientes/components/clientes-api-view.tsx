@@ -2,6 +2,7 @@
 
 import { useCallback, useRef, useState, type FormEvent } from "react"
 import Link from "next/link"
+import { AvisoCliente } from "@/features/privacidade/aviso-cliente"
 import {
   ChevronLeft,
   ChevronRight,
@@ -235,6 +236,7 @@ function ClientesEmpresa({
           </Button>
         }
       />
+      <AvisoCliente />
       <SeletorEmpresaClientes />
       <form onSubmit={buscar} className="space-y-3 rounded-lg border p-4">
         <div className="flex flex-wrap items-end gap-3">
