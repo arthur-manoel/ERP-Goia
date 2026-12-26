@@ -9,11 +9,12 @@ import { lockUsers, revokeUserSessions } from "./auth.repository"
 export async function perfisAntesDeAlterarSetor(
   tx: Prisma.TransactionClient,
   idSetor: number,
-  idAutor: number,
+  ctx: Contexto,
 ) {
   const vinculos = await tx.usuario_empresa.findMany({
     where: {
       id_setor: idSetor,
+      id_empresa: ctx.idEmpresa,
       status: "ATIVO",
       empresas: { status: "ATIVA" },
     },
@@ -21,7 +22,7 @@ export async function perfisAntesDeAlterarSetor(
     distinct: ["id_usuario"],
   })
   const ids = vinculos.map((vinculo) => vinculo.id_usuario)
-  if (ids.length) await lockUsers(tx, [...new Set([...ids, idAutor])])
+  await lockUsers(tx, [...new Set([...ids, ctx.idUsuario])])
   return perfisAtuais(tx, ids)
 }
 
@@ -43,13 +44,25 @@ export async function revogarPerfisAlterados(
   tx: Prisma.TransactionClient,
   ctx: Contexto,
   antes: Map<number, Role | null>,
+  origem: "cadastro" | "recursos",
 ) {
-  if (!antes.size) return
   const depois = await perfisAtuais(tx, [...antes.keys()])
   const alterados = [...antes.keys()].filter(
     (id) => antes.get(id) !== depois.get(id),
   )
-  if (!alterados.length) return
+  // A edição de recursos sempre exige administração, mesmo num setor vazio.
+  // Já a edição delegada do cadastro é válida se não mudar o perfil de ninguém.
+  if (origem === "recursos" || alterados.length)
+    await exigirAdministradorDePerfis(tx, ctx)
+  if (alterados.length) await revokeUserSessions(tx, alterados)
+}
+
+async function exigirAdministradorDePerfis(
+  tx: Prisma.TransactionClient,
+  ctx: Contexto,
+) {
+  await tx.$queryRaw`SELECT id FROM usuario_empresa
+    WHERE id_usuario = ${ctx.idUsuario} AND id_empresa = ${ctx.idEmpresa} FOR UPDATE`
   const vinculo = await tx.usuario_empresa.findFirst({
     where: {
       id_usuario: ctx.idUsuario,
@@ -68,5 +81,4 @@ export async function revogarPerfisAlterados(
       403,
       "Somente administradores da empresa podem alterar perfis.",
     )
-  await revokeUserSessions(tx, alterados)
 }

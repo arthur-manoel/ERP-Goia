@@ -6,6 +6,7 @@ import {
   type Contexto,
 } from "../producao/producao.repository"
 import { perfisDosRecursos } from "../auth/auth.role"
+import { verifyAccessToken } from "../auth/auth.service"
 import { ehInativacao } from "./fluxos.regras"
 import { TIPO_SETOR_PADRAO } from "./fluxos.schema"
 import type { Cadastro, Edicao, Listagem } from "./fluxos.schema"
@@ -189,10 +190,10 @@ export function salvar(
       tipo === "setor" &&
       antes &&
       (antes.nome !== dados.nome || (antes.status === "ATIVO") !== dados.ativo)
-        ? await perfisAntesDeAlterarSetor(tx, antes.id, ctx.idUsuario)
+        ? await perfisAntesDeAlterarSetor(tx, antes.id, ctx)
         : null
     const salvo = await repo.gravar(tx, ctx, tipo, dados, id)
-    if (perfis) await revogarPerfisAlterados(tx, ctx, perfis)
+    if (perfis) await revogarPerfisAlterados(tx, ctx, perfis, "cadastro")
     if (tipo === "fluxo" && input.setores)
       await repo.substituirSetores(tx, salvo, input.setores)
     const depois = await detalhe(
@@ -309,23 +310,31 @@ export function substituirRecursosSetor(
   ctx: Contexto,
   id: number,
   recursos: string[],
+  token: string | undefined,
 ) {
   return transacao(async (tx) => {
     // Perfis de login nascem destes recursos: só administradores os alteram,
     // nunca quem apenas edita setores (que pode renomeá-los).
     exigirAdministrador(ctx)
+    await tx.$queryRaw`SELECT id FROM empresas WHERE id = ${ctx.idEmpresa} FOR UPDATE`
     const setor = await repo.buscar(tx, ctx, "setor", id)
     if (perfisDosRecursos(recursos).size > 1)
       throw new ProducaoError(
         422,
         "Os recursos selecionados definem mais de um perfil de acesso. Use recursos de um único perfil.",
       )
+    // O login e a renovação usam os mesmos bloqueios por usuário.
+    const perfis = await perfisAntesDeAlterarSetor(tx, id, ctx)
+    const sessao = token ? await verifyAccessToken(token, tx) : null
+    if (!sessao || Number(sessao.id) !== ctx.idUsuario)
+      throw new ProducaoError(401, "Não autenticado.")
     const antes = await detalhe(tx, ctx, "setor", setor)
     await repo.substituirRecursos(tx, id, recursos)
+    await revogarPerfisAlterados(tx, ctx, perfis, "recursos")
     const depois = await detalhe(tx, ctx, "setor", setor)
     await repo.auditarCadastro(tx, ctx, "permissoes_setor", id, antes, depois)
     return { setor: depois }
-  })
+  }, "ReadCommitted")
 }
 const apresentarTipo = (t: { id: number; nome: string; status: string }) => ({
   id: t.id,

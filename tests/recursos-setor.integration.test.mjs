@@ -1,0 +1,206 @@
+import { test } from "node:test"
+import assert from "node:assert/strict"
+import { randomUUID } from "node:crypto"
+import {
+  bancoLocal,
+  typescript,
+  httpProducao,
+} from "./helpers/integracao-pedidos.mjs"
+import {
+  criarCenarioEmpresas,
+  removerCenarioEmpresas,
+} from "./helpers/auth-empresas.mjs"
+
+test("Recursos do setor e sessões de funcionários por empresa", async (t) => {
+  const url = bancoLocal(process.env.AUTH_TEST_DATABASE_URL)
+  process.env.DATABASE_URL = url.href
+  process.env.ACCESS_TOKEN_SECRET = randomUUID() + randomUUID()
+  const hooks = typescript()
+  const { prisma } = await import("../src/lib/prisma.ts")
+  const { substituirRecursosSetor } =
+    await import("../src/modules/fluxos/fluxos.service.ts")
+  let cenario, server
+  try {
+    cenario = await criarCenarioEmpresas(prisma)
+    const { usuarios, empresas } = cenario
+    const empresa = empresas[0].id
+    const outra = empresas[1].id
+    const setor = await prisma.setores.create({
+      data: {
+        id_empresa: empresa,
+        nome: "Atendimento",
+        permissoes_setor: { create: { recurso: "CLIENTES" } },
+      },
+    })
+    const externo = await prisma.setores.create({
+      data: { id_empresa: outra, nome: "Atendimento" },
+    })
+    const cargo = await prisma.cargos.create({
+      data: { nome: "Operador", id_empresa: empresa },
+    })
+    await prisma.usuario_empresa.updateMany({
+      where: { id_empresa: empresa, id_usuario: usuarios.vendas.id },
+      data: { id_setor: setor.id, id_cargo: cargo.id },
+    })
+    const gestor = usuarios.semPermissoes
+    await prisma.usuario_empresa.updateMany({
+      where: { id_empresa: empresa, id_usuario: gestor.id },
+      data: { nivel_acesso: "EMPRESA" },
+    })
+    const http = await httpProducao()
+    server = http.server
+    async function login({ email, password }) {
+      const r = await fetch(http.base + "/api/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email, password }),
+      })
+      assert.equal(r.status, 200)
+      const cookie = r.headers.get("set-cookie")?.split(";")[0]
+      assert.ok(cookie)
+      const { accessToken, role } = await r.json()
+      return {
+        cookie,
+        role,
+        headers: { Authorization: "Bearer " + accessToken },
+      }
+    }
+    const admin = await login(gestor)
+    const pessoa = await login(usuarios.vendas)
+    const independente = await login(usuarios.financeiro)
+    const acesso = async (sessao) =>
+      (
+        await fetch(http.base + "/api/auth/empresas", {
+          headers: sessao.headers,
+        })
+      ).status
+    const put = (recursos, id = setor.id, idEmpresa = empresa) =>
+      fetch(http.base + "/api/setores/" + id + "/recursos", {
+        method: "PUT",
+        headers: {
+          ...admin.headers,
+          "Content-Type": "application/json",
+          "X-Empresa-Id": String(idEmpresa),
+        },
+        body: JSON.stringify({ recursos }),
+      })
+    const eventos = () =>
+      prisma.auditoria.findMany({
+        where: {
+          id_empresa: empresa,
+          tabela: "permissoes_setor",
+          id_registro: setor.id,
+        },
+        orderBy: { id: "asc" },
+      })
+    await t.test(
+      "erros de entrada e de empresa não alteram recursos nem sessões",
+      async () => {
+        assert.equal((await put(["CLIENTES", "CLIENTES"])).status, 400)
+        assert.equal((await put(["CLIENTES", "FINANCEIRO"])).status, 422)
+        assert.equal((await put([], externo.id)).status, 404)
+        assert.equal((await put([], externo.id, outra)).status, 403)
+        assert.equal(await acesso(pessoa), 200)
+        assert.equal((await eventos()).length, 0)
+      },
+    )
+    await t.test(
+      "perda de perfil revoga acesso e renovação mesmo após restaurar o recurso",
+      async () => {
+        assert.equal(pessoa.role, "VENDAS")
+        assert.equal((await put([])).status, 200)
+        assert.equal(await acesso(pessoa), 401)
+        assert.equal((await put(["CLIENTES"])).status, 200)
+        assert.equal(await acesso(pessoa), 401)
+        const refresh = await fetch(http.base + "/api/auth/refresh", {
+          method: "POST",
+          headers: { Cookie: pessoa.cookie },
+        })
+        assert.equal(refresh.status, 401)
+        assert.equal(await acesso(independente), 200)
+        assert.equal(await acesso(admin), 200)
+        const registros = await eventos()
+        assert.equal(registros.length, 2)
+        assert.equal(registros[0].id_usuario, gestor.id)
+        assert.deepEqual(JSON.parse(registros[0].dados_anteriores).recursos, [
+          "CLIENTES",
+        ])
+        assert.deepEqual(JSON.parse(registros[0].dados_novos).recursos, [])
+      },
+    )
+    await t.test(
+      "permissão removida após a autorização inicial reverte a gravação",
+      async () => {
+        const nova = await login(usuarios.vendas)
+        // O autor ainda é administrador em outra empresa, mas não nesta.
+        const multi = usuarios.multi
+        await prisma.usuario_empresa.updateMany({
+          where: { id_usuario: multi.id, id_empresa: empresas[2].id },
+          data: { nivel_acesso: "EMPRESA" },
+        })
+        const vinculo = await prisma.usuario_empresa.create({
+          data: {
+            id_usuario: multi.id,
+            id_empresa: empresa,
+            id_cargo: cargo.id,
+            nivel_acesso: "EMPRESA",
+          },
+        })
+        cenario.vinculos.push(vinculo.id)
+        const sessao = await login(multi)
+        const contexto = {
+          idUsuario: multi.id,
+          idEmpresa: empresa,
+          administrador: true,
+        }
+        await prisma.usuario_empresa.update({
+          where: { id: vinculo.id },
+          data: { nivel_acesso: "USUARIO" },
+        })
+        assert.equal(await acesso(sessao), 200)
+        const token = sessao.headers.Authorization.slice(7)
+        await assert.rejects(
+          substituirRecursosSetor(contexto, setor.id, [], token),
+          { status: 403 },
+        )
+        assert.equal(await acesso(nova), 200)
+        assert.equal((await eventos()).length, 2)
+        assert.equal(
+          await prisma.permissoes_setor.count({
+            where: { id_setor: setor.id, recurso: "CLIENTES" },
+          }),
+          1,
+        )
+        const logout = await fetch(http.base + "/api/auth/logout", {
+          method: "POST",
+          headers: { ...admin.headers, Cookie: admin.cookie },
+        })
+        assert.equal(logout.status, 200)
+        await assert.rejects(
+          substituirRecursosSetor(
+            { ...contexto, idUsuario: gestor.id },
+            setor.id,
+            [],
+            admin.headers.Authorization.slice(7),
+          ),
+          { status: 401 },
+        )
+        assert.equal((await eventos()).length, 2)
+        assert.equal(await acesso(nova), 200)
+      },
+    )
+  } finally {
+    server?.kill()
+    try {
+      if (cenario) {
+        await prisma.auditoria.deleteMany({
+          where: { id_empresa: { in: cenario.empresas.map((e) => e.id) } },
+        })
+        await removerCenarioEmpresas(prisma, cenario)
+      }
+    } finally {
+      await prisma.$disconnect()
+      hooks.deregister()
+    }
+  }
+})

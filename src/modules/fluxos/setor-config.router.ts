@@ -3,6 +3,7 @@ import type { z } from "zod"
 import { autorizarDetalhado } from "../producao/producao.authorization"
 import { ProducaoError } from "../producao/producao.repository"
 import { HttpError } from "@/lib/api/errors"
+import { readBearer } from "@/lib/authorize"
 import * as schemas from "./fluxos.schema"
 import * as service from "./fluxos.service"
 
@@ -101,6 +102,7 @@ export const recursosSetor = {
         ctx,
         await idDaRota(context),
         validar(schemas.recursosSetorSchema, await corpo(request)).recursos,
+        readBearer(request),
       ),
     ),
 }

@@ -211,6 +211,8 @@ test(
       assert.equal(await service.refresh(results.find(Boolean).token), null)
 
       const { handler } = await import("../src/modules/fluxos/router.ts")
+      const { recursosSetor } =
+        await import("../src/modules/fluxos/setor-config.router.ts")
       const { requireRole } = await import("../src/lib/authorize.ts")
       const empresa = await prisma.empresas.create({
         data: {
@@ -223,7 +225,11 @@ test(
         data: { id_empresa: empresaId, nome: "Operador" },
       })
       const setor = await prisma.setores.create({
-        data: { id_empresa: empresaId, nome: "Produção" },
+        data: {
+          id_empresa: empresaId,
+          nome: "Produção",
+          permissoes_setor: { create: { recurso: "ORDENS_PRODUCAO" } },
+        },
       })
       const senha = await service.hashPassword(password)
       const alvos = []
@@ -260,6 +266,20 @@ test(
       })
       const admin = await service.login(credentials)
       const { session: alvo } = alvos[0]
+      assert.equal(alvo?.role, "PRODUCAO")
+      const substituir = (accessToken, recursos) =>
+        recursosSetor.substituir(
+          new Request(`http://localhost/api/setores/${setor.id}/recursos`, {
+            method: "PUT",
+            headers: {
+              Authorization: `Bearer ${accessToken}`,
+              "X-Empresa-Id": String(empresaId),
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({ recursos }),
+          }),
+          { params: Promise.resolve({ id: String(setor.id) }) },
+        )
       const validacao = (accessToken, roles) =>
         requireRole(
           new Request("http://localhost", {
@@ -269,7 +289,7 @@ test(
         )
       const alterar = (accessToken, dados) =>
         handler("setor", "editar")(
-          new Request("http://localhost/api/setores/1", {
+          new Request(`http://localhost/api/setores/${setor.id}`, {
             method: "PATCH",
             headers: {
               Authorization: `Bearer ${accessToken}`,
@@ -296,22 +316,27 @@ test(
           .status,
         200,
       )
+      // O nome editável não concede um perfil. Os recursos são administrativos.
       assert.equal(
         (await alterar(alvo.accessToken, { nome: "Financeiro" })).status,
+        200,
+      )
+      assert.equal(
+        (await substituir(alvo.accessToken, ["FINANCEIRO"])).status,
         403,
       )
       assert.equal(
-        (await prisma.setores.findUniqueOrThrow({ where: { id: setor.id } }))
-          .nome,
-        "Produção",
+        (await substituir(admin.accessToken, ["ESTOQUE"])).status,
+        200,
       )
       assert.ok(await service.verifyAccessToken(alvo.accessToken))
       assert.ok(await service.verifyAccessToken(alvos[1].session.accessToken))
       const [reperfil, edit] = await Promise.all([
         service.refresh(alvo.refreshToken),
-        alterar(admin.accessToken, { nome: "Financeiro" }),
+        substituir(admin.accessToken, ["FINANCEIRO"]),
       ])
       assert.equal(edit.status, 200, await edit.text())
+      assert.equal((await rowFor(alvos[1].session.refreshToken)).revogado, true)
       for (const { session: antigo } of alvos) {
         assert.equal(
           (await validacao(antigo.accessToken, ["PRODUCAO"])).error.status,
@@ -334,11 +359,13 @@ test(
         403,
       )
       assert.equal(
-        (await alterar(admin.accessToken, { nome: "Produção" })).status,
+        (await substituir(admin.accessToken, ["ORDENS_PRODUCAO"])).status,
         200,
       )
       assert.equal(await service.verifyAccessToken(alvo.accessToken), null)
       assert.equal(await service.verifyAccessToken(novo.accessToken), null)
+      assert.equal(await service.refresh(novo.refreshToken), null)
+      assert.ok(await service.verifyAccessToken(admin.accessToken))
     } finally {
       if (prisma) {
         try {

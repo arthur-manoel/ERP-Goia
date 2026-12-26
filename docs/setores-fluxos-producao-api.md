@@ -1,8 +1,16 @@
 # API de setores, fluxos e etapas de produção
 
+## Sessões ao alterar recursos de um setor
+
+`PUT /api/setores/[id]/recursos` exige administração na empresa ativa. O nome do setor não define perfil. Quando os recursos mudam o perfil efetivo de um funcionário, inclusive se ele perde o perfil, as sessões anteriores dessa conta são revogadas. O perfil de login é único para a conta. A troca de recursos que preserva o perfil mantém as sessões válidas.
+
+A substituição usa `ReadCommitted` e bloqueia empresa, setor e usuários antes da comparação. A sessão de quem opera e a administração na empresa são conferidas na transação. Recursos, revogações e auditoria são confirmados juntos. Não há alteração de estrutura do banco.
+
+Após o build, use um banco local exclusivo de testes com sufixo `_test` e configure `AUTH_TEST_DATABASE_URL` para `node --test tests/auth.integration.test.mjs` e `node --test tests/recursos-setor.integration.test.mjs`.
+
 ## Arquitetura e decisões
 
-Rotas Next.js em `src/app/api` delegam a routers em `src/modules`; Zod valida entradas estritas; serviços aplicam regras; repositórios acessam Prisma/MySQL. O guia local de Route Handlers foi consultado; parâmetros dinâmicos são `Promise`. Nomes públicos novos usam camelCase; os objetos legados de OP conservam snake_case e os campos existentes de resposta. Transações usam isolamento `Serializable`, com conflitos retornando 409 sem repetição automática.
+Rotas Next.js em `src/app/api` delegam a routers em `src/modules`. Zod valida entradas estritas. Serviços aplicam regras e repositórios acessam Prisma/MySQL. Os parâmetros dinâmicos são `Promise`. Nomes públicos novos usam camelCase. Os objetos legados de OP conservam snake_case e os campos existentes de resposta. O isolamento padrão é `Serializable`. A edição de setor e de seus recursos usa `ReadCommitted` com bloqueios explícitos. Conflitos retornam 409 sem repetição automática.
 
 O produto pertence ao catálogo `produtos` e fica disponível por `produto_empresa`. A OP existente exige produto ativo habilitado para produção, ficha técnica ativa/vigente e componentes vinculados; calcula insumos sem aplicar perdas nem movimentar estoque. Essas regras permanecem. Setores já existiam, assim como a sequência e movimentações de setores por OP; foram acrescentados fluxo reutilizável e estado por etapa.
 
