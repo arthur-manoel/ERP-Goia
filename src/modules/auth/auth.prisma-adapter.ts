@@ -8,9 +8,10 @@ export const userInclude = {
   usuario_empresa: {
     include: {
       empresas: { select: { status: true } },
-      cargos: { select: { nome: true, status: true } },
+      cargos: { select: { id_empresa: true, nome: true, status: true } },
       setores: {
         select: {
+          id_empresa: true,
           status: true,
           permissoes_setor: { select: { recurso: true } },
         },

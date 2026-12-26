@@ -500,10 +500,11 @@ test("perfis Prisma: administrador, setores, cargos, vínculos inativos e ambigu
   const { load } = setup()
   const { resolveUserRole } = load("src/modules/auth/auth.role.ts")
   const membership = (name) => ({
+    id_empresa: 1,
     status: "ATIVO",
     nivel_acesso: "USUARIO",
     empresas: { status: "ATIVA" },
-    cargos: { nome: name, status: "ATIVO" },
+    cargos: { id_empresa: 1, nome: name, status: "ATIVO" },
     setores: null,
   })
   assert.equal(
@@ -537,6 +538,7 @@ test("perfis Prisma: administrador, setores, cargos, vínculos inativos e ambigu
     "ADMINISTRACAO",
   )
   user.usuario_empresa[0].setores = {
+    id_empresa: 1,
     status: "ATIVO",
     permissoes_setor: [{ recurso: "ORDENS_PRODUCAO" }],
   }

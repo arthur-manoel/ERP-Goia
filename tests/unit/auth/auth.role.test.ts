@@ -3,10 +3,11 @@ import { perfisDosRecursos, resolveUserRole } from "@/modules/auth/auth.role"
 
 type Vinculo = Parameters<typeof resolveUserRole>[0]["usuario_empresa"][number]
 const vinculo = (parcial: Partial<Vinculo> = {}): Vinculo => ({
+  id_empresa: 1,
   status: "ATIVO",
   nivel_acesso: "USUARIO",
   empresas: { status: "ATIVA" },
-  cargos: { nome: "Operador", status: "ATIVO" },
+  cargos: { id_empresa: 1, nome: "Operador", status: "ATIVO" },
   setores: null,
   ...parcial,
 })
@@ -18,35 +19,37 @@ const usuario = (v: Vinculo, nivel = "USUARIO") => ({
 describe("resolveUserRole (5.1: nome de setor não concede privilégio)", () => {
   it("renomear o setor de Produção para Administrativo não vira ADMINISTRACAO", () => {
     const setor = (nome: string) => ({
+      id_empresa: 1,
       status: "ATIVO",
       nome, // campo extra ignorado: o nome não é lido
       permissoes_setor: [{ recurso: "ORDENS_PRODUCAO" }],
     })
     const antes = resolveUserRole(
-      usuario(vinculo({ setores: setor("Produção") as never })),
+      usuario(vinculo({ setores: setor("Produção") })),
     )
     const depois = resolveUserRole(
-      usuario(vinculo({ setores: setor("Administrativo") as never })),
+      usuario(vinculo({ setores: setor("Administrativo") })),
     )
     expect(antes).toBe("PRODUCAO")
     expect(depois).toBe("PRODUCAO")
   })
   it("setor sem permissoes_setor não gera perfil, mesmo chamado Administração", () => {
     const setores = {
+      id_empresa: 1,
       status: "ATIVO",
       nome: "Administração",
       tipo: "Administração",
       permissoes_setor: [],
     }
-    expect(
-      resolveUserRole(usuario(vinculo({ setores: setores as never }))),
-    ).toBeNull()
+    expect(resolveUserRole(usuario(vinculo({ setores })))).toBeNull()
   })
   it("nome de cargo Administrativo não concede ADMINISTRACAO", () => {
     expect(
       resolveUserRole(
         usuario(
-          vinculo({ cargos: { nome: "Administrativo", status: "ATIVO" } }),
+          vinculo({
+            cargos: { id_empresa: 1, nome: "Administrativo", status: "ATIVO" },
+          }),
         ),
       ),
     ).toBeNull()
@@ -63,8 +66,9 @@ describe("resolveUserRole (5.1: nome de setor não concede privilégio)", () => 
         usuario(
           vinculo({
             nivel_acesso: "EMPRESA",
-            cargos: { nome: "Produção", status: "ATIVO" },
+            cargos: { id_empresa: 1, nome: "Produção", status: "ATIVO" },
             setores: {
+              id_empresa: 1,
               status: "ATIVO",
               permissoes_setor: [{ recurso: "ORDENS_PRODUCAO" }],
             },
@@ -75,6 +79,7 @@ describe("resolveUserRole (5.1: nome de setor não concede privilégio)", () => 
   })
   it("setor inativo ou vínculo inativo não concedem perfil", () => {
     const setores = {
+      id_empresa: 1,
       status: "INATIVO",
       permissoes_setor: [{ recurso: "PEDIDOS" }],
     }
@@ -87,21 +92,42 @@ describe("resolveUserRole (5.1: nome de setor não concede privilégio)", () => 
   })
   it("perfis conflitantes continuam ambíguos (sem perfil arbitrário)", () => {
     const setores = {
+      id_empresa: 1,
       status: "ATIVO",
       permissoes_setor: [{ recurso: "PEDIDOS" }],
     }
     expect(
       resolveUserRole(
         usuario(
-          vinculo({ setores, cargos: { nome: "Produção", status: "ATIVO" } }),
+          vinculo({
+            setores,
+            cargos: { id_empresa: 1, nome: "Produção", status: "ATIVO" },
+          }),
         ),
       ),
     ).toBeNull()
   })
+  it("preserva somente as fontes de perfil da empresa do vínculo", () => {
+    const cargos = { id_empresa: 1, nome: "Produção", status: "ATIVO" }
+    const setores = {
+      id_empresa: 2,
+      status: "ATIVO",
+      permissoes_setor: [{ recurso: "PEDIDOS" }],
+    }
+    const perfil = (id_empresa: number) =>
+      resolveUserRole(usuario(vinculo({ id_empresa, cargos, setores })))
+    expect(perfil(1)).toBe("PRODUCAO")
+    expect(perfil(2)).toBe("VENDAS")
+    expect(perfil(3)).toBeNull()
+  })
   it("cargo funcional continua funcionando", () => {
     expect(
       resolveUserRole(
-        usuario(vinculo({ cargos: { nome: "Produção", status: "ATIVO" } })),
+        usuario(
+          vinculo({
+            cargos: { id_empresa: 1, nome: "Produção", status: "ATIVO" },
+          }),
+        ),
       ),
     ).toBe("PRODUCAO")
   })

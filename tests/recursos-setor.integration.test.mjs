@@ -189,6 +189,43 @@ test("Recursos do setor e sessões de funcionários por empresa", async (t) => {
         assert.equal(await acesso(nova), 200)
       },
     )
+    await t.test(
+      "vínculo legado não recebe perfil de setor ou cargo de outra empresa",
+      async () => {
+        const { id, email, password } = usuarios.estoque
+        const where = { id_usuario: id, id_empresa: empresa }
+        const tentarLogin = async () => {
+          const r = await fetch(http.base + "/api/auth/login", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ email, password }),
+          })
+          assert.equal(r.status, 401)
+          assert.equal(r.headers.has("set-cookie"), false)
+        }
+        // As chaves estrangeiras legadas validam os IDs separadamente.
+        await prisma.permissoes_setor.create({
+          data: { id_setor: externo.id, recurso: "CLIENTES" },
+        })
+        await prisma.usuario_empresa.updateMany({
+          where,
+          data: { id_setor: externo.id, id_cargo: cargo.id },
+        })
+        await tentarLogin()
+        const estrangeiro = await prisma.cargos.findFirstOrThrow({
+          where: { id_empresa: outra, nome: "FINANCEIRO" },
+        })
+        await prisma.usuario_empresa.updateMany({
+          where,
+          data: { id_setor: null, id_cargo: estrangeiro.id },
+        })
+        await tentarLogin()
+        assert.equal(
+          await prisma.refresh_tokens.count({ where: { id_usuario: id } }),
+          0,
+        )
+      },
+    )
   } finally {
     server?.kill()
     try {

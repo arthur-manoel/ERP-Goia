@@ -337,6 +337,10 @@ test(
       ])
       assert.equal(edit.status, 200, await edit.text())
       assert.equal((await rowFor(alvos[1].session.refreshToken)).revogado, true)
+      // Verifique o sucessor antes de reutilizar o token anterior, pois o
+      // próprio mecanismo contra reuso também pode encerrar uma sessão.
+      if (reperfil)
+        assert.equal((await rowFor(reperfil.refreshToken)).revogado, true)
       for (const { session: antigo } of alvos) {
         assert.equal(
           (await validacao(antigo.accessToken, ["PRODUCAO"])).error.status,

@@ -89,7 +89,7 @@ export async function gravacao<T>(
 export async function buscarCargo(tx: Transaction, ctx: Contexto, id: number) {
   const cargo = await tx.cargos.findFirst({
     where: { id, id_empresa: ctx.idEmpresa, status: "ATIVO" },
-    select: { id: true, nome: true, status: true },
+    select: { id: true, id_empresa: true, nome: true, status: true },
   })
   if (!cargo)
     throw new UsuarioError(404, "Cargo ativo não encontrado nesta empresa.")
@@ -105,6 +105,7 @@ export async function buscarSetor(
     where: { id, id_empresa: ctx.idEmpresa, status: "ATIVO" },
     select: {
       id: true,
+      id_empresa: true,
       status: true,
       permissoes_setor: { select: { recurso: true } },
     },

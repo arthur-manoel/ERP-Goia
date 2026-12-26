@@ -60,9 +60,7 @@ export function DialogoRecursos({
       onSaved()
       onClose()
     } catch (causa) {
-      setErro(
-        causa instanceof Error ? causa.message : "Não foi possível salvar.",
-      )
+      setErro(causa instanceof Error ? causa.message : "Tente novamente.")
     } finally {
       setPendente(false)
     }
@@ -70,18 +68,28 @@ export function DialogoRecursos({
 
   return (
     <Dialog open onOpenChange={(aberto) => !aberto && !pendente && onClose()}>
-      <DialogContent className="sm:max-w-lg">
+      <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-lg">
         <DialogHeader>
-          <DialogTitle>Permissões de {setor.nome}</DialogTitle>
+          <DialogTitle className="pr-8 wrap-anywhere">
+            Permissões de {setor.nome}
+          </DialogTitle>
           <DialogDescription>
-            Os recursos abaixo definem o perfil de acesso dos usuários deste
-            setor no próximo login. Renomear o setor não altera permissões.
+            Ao salvar, todas as sessões de quem mudar ou perder o perfil de
+            acesso serão encerradas imediatamente. Renomear o setor não altera
+            permissões.
           </DialogDescription>
         </DialogHeader>
-        <fieldset disabled={pendente} className="grid grid-cols-2 gap-3">
+        <fieldset
+          disabled={pendente}
+          className="grid min-w-0 grid-cols-2 gap-3"
+        >
           {RECURSOS_PERMISSAO.map((recurso) => (
-            <label key={recurso} className="flex items-center gap-2 text-sm">
+            <label
+              key={recurso}
+              className="flex min-w-0 items-center gap-2 text-sm wrap-anywhere"
+            >
               <Checkbox
+                className="border-muted-foreground focus-visible:ring-foreground"
                 checked={selecionados.has(recurso)}
                 onCheckedChange={(marcado) =>
                   alternar(recurso, marcado === true)
@@ -92,8 +100,10 @@ export function DialogoRecursos({
           ))}
         </fieldset>
         {erro && (
-          <Alert variant="destructive" role="alert">
-            <AlertDescription>{erro}</AlertDescription>
+          <Alert className="border-destructive" role="alert">
+            <AlertDescription className="text-foreground">
+              <strong>Não foi possível salvar.</strong> {erro}
+            </AlertDescription>
           </Alert>
         )}
         <DialogFooter>
