@@ -8,6 +8,8 @@ O login só considera o cargo e o setor quando pertencem à empresa do respectiv
 
 A substituição usa `ReadCommitted` e bloqueia empresa, setor e usuários antes da comparação. A sessão e as permissões de quem opera são conferidas na transação, inclusive no PATCH do setor. Recursos, revogações e auditoria são confirmados juntos. Repetir o PUT com o conjunto de recursos já salvo devolve o setor atual sem registrar uma nova alteração. Não há alteração de estrutura do banco.
 
+O diálogo lê o setor novamente a cada abertura. Ao salvar, envia `anteriores` com os recursos que o administrador viu. O servidor compara o conjunto sob bloqueio e recusa alterações concorrentes com 409. O campo é opcional para manter o contrato com integrações anteriores. A proteção contra dados desatualizados depende do envio desse campo. Em caso de perda de resposta, a interface consulta o estado gravado sem repetir a escrita. Se a consulta falhar ou divergir, é necessário reabrir o setor.
+
 Após o build, use um banco local exclusivo de testes com sufixo `_test` e configure `AUTH_TEST_DATABASE_URL` para `node --test tests/auth.integration.test.mjs` e `node --test tests/recursos-setor.integration.test.mjs`.
 
 ## Arquitetura e decisões

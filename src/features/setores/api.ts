@@ -148,46 +148,72 @@ export async function alterarStatusSetor(
   )
 }
 
+export class PermissoesDesatualizadas extends Error {}
+
+export async function consultarSetor(
+  requisitar: Requisitar,
+  idEmpresa: number,
+  id: number,
+) {
+  return setorDaResposta(
+    await requisitar(`/api/setores/${id}`, {
+      headers: cabecalhosEmpresa(idEmpresa),
+    }),
+    id,
+  )
+}
+
 export async function substituirRecursos(
   requisitar: Requisitar,
   idEmpresa: number,
   setor: SetorApi,
   recursos: string[],
 ) {
-  const url = `/api/setores/${setor.id}`
-  let resposta: Response
   try {
-    resposta = await requisitar(`${url}/recursos`, {
+    const resposta = await requisitar(`/api/setores/${setor.id}/recursos`, {
       method: "PUT",
       headers: cabecalhosEmpresa(idEmpresa, true),
-      body: JSON.stringify({ recursos }),
+      body: JSON.stringify({ recursos, anteriores: setor.recursos }),
     })
+    if (resposta.status === 409)
+      throw new PermissoesDesatualizadas(
+        "Reabra o setor e confira a seleção atual antes de salvar.",
+      )
+    if (!resposta.ok) return setorDaResposta(resposta, setor.id)
+    const dados: unknown = await resposta.json()
+    const resultado = z.object({ setor: setorSchemaApi }).safeParse(dados)
+    if (
+      resultado.success &&
+      resultado.data.setor.id === setor.id &&
+      atuaisIguais(resultado.data.setor.recursos, recursos)
+    )
+      return resultado.data.setor
+    throw new PermissoesDesatualizadas(
+      "A resposta diverge do envio. Reabra o setor para conferir.",
+    )
   } catch (causa) {
-    if (!(causa instanceof TypeError)) throw causa
+    if (!(causa instanceof TypeError || causa instanceof SyntaxError))
+      throw causa
     // Uma falha de rede pode ocorrer depois da confirmação no banco.
     // Consulte a mesma empresa uma vez, sem repetir a escrita.
     let atual: SetorApi
     try {
-      atual = await setorDaResposta(
-        await requisitar(url, { headers: cabecalhosEmpresa(idEmpresa) }),
-        setor.id,
-      )
+      atual = await consultarSetor(requisitar, idEmpresa, setor.id)
     } catch (falha) {
-      throw new Error(
+      throw new PermissoesDesatualizadas(
         "Confira a conexão e reabra o setor para verificar as permissões.",
         { cause: falha },
       )
     }
     if (atuaisIguais(atual.recursos, recursos)) return atual
     if (!atuaisIguais(atual.recursos, setor.recursos))
-      throw new Error(
+      throw new PermissoesDesatualizadas(
         "As permissões mudaram. Reabra o setor antes de editar novamente.",
       )
     throw new Error(
       "O setor ainda tem as permissões anteriores. Confira a conexão e tente novamente.",
     )
   }
-  return setorDaResposta(resposta, setor.id)
 }
 
 function atuaisIguais(atuais: string[], esperados: string[]) {

@@ -14,7 +14,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog"
 import { useAutenticacao } from "@/features/autenticacao/provedor-autenticacao"
-import { substituirRecursos } from "../api"
+import { PermissoesDesatualizadas, substituirRecursos } from "../api"
 import { RECURSOS_PERMISSAO, rotulosRecursos } from "../recursos"
 import type { SetorApi } from "../tipos"
 
@@ -35,6 +35,7 @@ export function DialogoRecursos({
     () => new Set<string>(setor.recursos),
   )
   const [pendente, setPendente] = useState(false)
+  const [desatualizado, setDesatualizado] = useState(false)
   const [erro, setErro] = useState("")
   const alerta = useRef<HTMLDivElement>(null)
 
@@ -52,6 +53,7 @@ export function DialogoRecursos({
   }
 
   async function salvar() {
+    if (pendente || desatualizado) return
     setPendente(true)
     setErro("")
     try {
@@ -65,6 +67,7 @@ export function DialogoRecursos({
       onSaved()
       onClose()
     } catch (causa) {
+      if (causa instanceof PermissoesDesatualizadas) setDesatualizado(true)
       setErro(causa instanceof Error ? causa.message : "Tente novamente.")
     } finally {
       setPendente(false)
@@ -85,7 +88,7 @@ export function DialogoRecursos({
           </DialogDescription>
         </DialogHeader>
         <fieldset
-          disabled={pendente}
+          disabled={pendente || desatualizado}
           className="grid min-w-0 grid-cols-2 gap-3"
         >
           {RECURSOS_PERMISSAO.map((recurso) => (
@@ -117,10 +120,19 @@ export function DialogoRecursos({
           </Alert>
         )}
         <DialogFooter>
-          <Button variant="outline" onClick={onClose} disabled={pendente}>
+          <Button
+            className="focus-visible:ring-foreground"
+            variant="outline"
+            onClick={onClose}
+            disabled={pendente}
+          >
             Cancelar
           </Button>
-          <Button onClick={() => void salvar()} disabled={pendente}>
+          <Button
+            className="focus-visible:ring-foreground"
+            onClick={() => void salvar()}
+            disabled={pendente || desatualizado}
+          >
             {pendente ? "Salvando…" : "Salvar permissões"}
           </Button>
         </DialogFooter>

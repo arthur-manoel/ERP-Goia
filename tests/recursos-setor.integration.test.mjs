@@ -74,7 +74,7 @@ test("Recursos do setor e sessões de funcionários por empresa", async (t) => {
           headers: sessao.headers,
         })
       ).status
-    const put = (recursos, id = setor.id, idEmpresa = empresa) =>
+    const put = (recursos, id = setor.id, idEmpresa = empresa, anteriores) =>
       fetch(http.base + "/api/setores/" + id + "/recursos", {
         method: "PUT",
         headers: {
@@ -82,7 +82,7 @@ test("Recursos do setor e sessões de funcionários por empresa", async (t) => {
           "Content-Type": "application/json",
           "X-Empresa-Id": String(idEmpresa),
         },
-        body: JSON.stringify({ recursos }),
+        body: JSON.stringify({ recursos, anteriores }),
       })
     const eventos = () =>
       prisma.auditoria.findMany({
@@ -100,6 +100,10 @@ test("Recursos do setor e sessões de funcionários por empresa", async (t) => {
         assert.equal((await put(["CLIENTES", "FINANCEIRO"])).status, 422)
         assert.equal((await put([], externo.id)).status, 404)
         assert.equal((await put([], externo.id, outra)).status, 403)
+        assert.equal(
+          (await put(["FINANCEIRO"], setor.id, empresa, ["ESTOQUE"])).status,
+          409,
+        )
         assert.equal(await acesso(pessoa), 200)
         assert.equal((await eventos()).length, 0)
       },
@@ -146,6 +150,49 @@ test("Recursos do setor e sessões de funcionários por empresa", async (t) => {
       },
     )
     await t.test(
+      "inativação delegada não muda perfis e reativação não recupera sessões antigas",
+      async () => {
+        const sessao = await login(usuarios.vendas)
+        const operador = await login(usuarios.estoque)
+        const vinculo = await prisma.usuario_empresa.findFirstOrThrow({
+          where: { id_usuario: usuarios.estoque.id, id_empresa: empresa },
+        })
+        await prisma.permissoes_usuario.create({
+          data: {
+            id_usuario_empresa: vinculo.id,
+            recurso: "SETORES",
+            pode_editar: true,
+            pode_excluir: true,
+          },
+        })
+        const alterar = (autor, ativo) =>
+          fetch(http.base + "/api/setores/" + setor.id, {
+            method: "PATCH",
+            headers: {
+              ...autor.headers,
+              "Content-Type": "application/json",
+              "X-Empresa-Id": String(empresa),
+            },
+            body: JSON.stringify({ ativo }),
+          })
+        assert.equal((await alterar(operador, false)).status, 403)
+        assert.equal(await acesso(sessao), 200)
+        assert.equal((await alterar(admin, false)).status, 200)
+        assert.equal(await acesso(sessao), 401)
+        assert.equal((await alterar(admin, true)).status, 200)
+        assert.equal(await acesso(sessao), 401)
+        assert.equal(await acesso(perfilMantido), 200)
+        const registros = await prisma.auditoria.count({
+          where: {
+            id_empresa: empresa,
+            tabela: "setores",
+            id_registro: setor.id,
+          },
+        })
+        assert.equal(registros, 2)
+      },
+    )
+    await t.test(
       "permissão ou sessão removida após a autorização inicial impede a gravação",
       async () => {
         const nova = await login(usuarios.vendas)
@@ -189,6 +236,15 @@ test("Recursos do setor e sessões de funcionários por empresa", async (t) => {
         })
         assert.equal(logout.status, 200)
         await assert.rejects(
+          substituirRecursosSetor(
+            { ...contexto, idUsuario: gestor.id },
+            externo.id,
+            [],
+            admin.headers.Authorization.slice(7),
+          ),
+          { status: 401 },
+        )
+        await assert.rejects(
           salvar(
             {
               ...contexto,
@@ -224,6 +280,9 @@ test("Recursos do setor e sessões de funcionários por empresa", async (t) => {
       "vínculo legado não recebe perfil de setor ou cargo de outra empresa",
       async () => {
         const { id, email, password } = usuarios.estoque
+        const sessoesAntes = await prisma.refresh_tokens.count({
+          where: { id_usuario: id },
+        })
         const where = { id_usuario: id, id_empresa: empresa }
         const tentarLogin = async () => {
           const r = await fetch(http.base + "/api/auth/login", {
@@ -253,7 +312,7 @@ test("Recursos do setor e sessões de funcionários por empresa", async (t) => {
         await tentarLogin()
         assert.equal(
           await prisma.refresh_tokens.count({ where: { id_usuario: id } }),
-          0,
+          sessoesAntes,
         )
       },
     )

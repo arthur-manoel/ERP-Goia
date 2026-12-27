@@ -97,12 +97,14 @@ export const tiposSetor = {
 
 export const recursosSetor = {
   substituir: (request: Request, context: RouteContext) =>
-    executar(request, "editar", async (ctx) =>
-      service.substituirRecursosSetor(
+    executar(request, "editar", async (ctx) => {
+      const dados = validar(schemas.recursosSetorSchema, await corpo(request))
+      return service.substituirRecursosSetor(
         ctx,
         await idDaRota(context),
-        validar(schemas.recursosSetorSchema, await corpo(request)).recursos,
+        dados.recursos,
         readBearer(request),
-      ),
-    ),
+        dados.anteriores,
+      )
+    }),
 }

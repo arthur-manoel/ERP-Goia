@@ -53,15 +53,24 @@ export async function buscar(
   tipo: Entidade,
   id: number,
 ) {
-  const rows = await tx.$queryRaw<Registro[]>(
-    Prisma.sql`SELECT ${colunasDe(tipo)} FROM ${tabela(tipo)} WHERE id = ${id} AND id_empresa = ${ctx.idEmpresa} FOR UPDATE`,
-  )
-  if (!rows[0])
+  const registro = await buscarOpcional(tx, ctx, tipo, id)
+  if (!registro)
     throw new ProducaoError(
       404,
       tipo === "setor" ? "Setor não encontrado." : "Fluxo não encontrado.",
     )
-  return rows[0]
+  return registro
+}
+export async function buscarOpcional(
+  tx: Transaction,
+  ctx: Contexto,
+  tipo: Entidade,
+  id: number,
+) {
+  const rows = await tx.$queryRaw<Registro[]>(
+    Prisma.sql`SELECT ${colunasDe(tipo)} FROM ${tabela(tipo)} WHERE id = ${id} AND id_empresa = ${ctx.idEmpresa} FOR UPDATE`,
+  )
+  return rows[0] ?? null
 }
 export async function listar(
   tx: Transaction,

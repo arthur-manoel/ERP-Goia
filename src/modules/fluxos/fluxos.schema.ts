@@ -46,6 +46,7 @@ export type Cadastro = z.infer<typeof setorSchema>
 export type Edicao = z.infer<typeof editarFluxoSchema> & { tipo?: string }
 export type Listagem = z.infer<typeof listarSchema>
 export const recursosSetorSchema = z.strictObject({
+  anteriores: z.array(z.string().min(1).max(100)).max(100).optional(),
   recursos: z
     .array(z.enum(RECURSOS_PERMISSAO))
     .max(RECURSOS_PERMISSAO.length)

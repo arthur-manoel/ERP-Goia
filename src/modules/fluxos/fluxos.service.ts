@@ -120,6 +120,30 @@ async function validarDestinoSemTransferencias(
     )
 }
 
+async function bloquearEdicaoSetor(
+  tx: Transaction,
+  ctx: Contexto,
+  id: number,
+  token: string | undefined,
+  acao: "recursos" | boolean | undefined,
+) {
+  await tx.$queryRaw`SELECT id FROM empresas WHERE id = ${ctx.idEmpresa} FOR UPDATE`
+  const setor = await repo.buscarOpcional(tx, ctx, "setor", id)
+  const operacao =
+    acao === "recursos"
+      ? "recursos"
+      : ehInativacao(setor?.status, acao)
+        ? "inativar"
+        : setor?.status === "INATIVO" && acao
+          ? "ativar"
+          : "editar"
+  // Depois da espera pelos bloqueios, só revele o cadastro ou os seus
+  // impedimentos a quem ainda possui sessão e permissão na empresa.
+  const perfis = await prepararEdicaoSetor(tx, id, ctx, token, operacao)
+  if (!setor) throw new ProducaoError(404, "Setor não encontrado.")
+  return { setor, perfis }
+}
+
 export function salvar(
   ctx: Contexto,
   tipo: repo.Entidade,
@@ -132,10 +156,14 @@ export function salvar(
   const isolamento =
     tipo === "setor" && id !== undefined ? "ReadCommitted" : undefined
   return transacao(async (tx) => {
-    if (tipo === "setor" && id !== undefined)
-      await tx.$queryRaw`SELECT id FROM empresas WHERE id = ${ctx.idEmpresa} FOR UPDATE`
+    const edicao =
+      tipo === "setor" && id !== undefined
+        ? await bloquearEdicaoSetor(tx, ctx, id, token, input.ativo)
+        : null
     const antes =
-      id === undefined ? undefined : await repo.buscar(tx, ctx, tipo, id)
+      id === undefined
+        ? undefined
+        : (edicao?.setor ?? (await repo.buscar(tx, ctx, tipo, id)))
     // Inativar exige "excluir" somente na transição ATIVO → INATIVO. Reenviar
     // ativo:false em quem já está inativo não é inativação (editar basta).
     const inativando = ehInativacao(antes?.status, input.ativo)
@@ -186,22 +214,8 @@ export function salvar(
       ativo: input.ativo ?? (antes ? antes.status === "ATIVO" : true),
       tipo: tipoSetor,
     }
-    const perfis =
-      tipo === "setor" && antes
-        ? await prepararEdicaoSetor(
-            tx,
-            antes.id,
-            ctx,
-            token,
-            inativando
-              ? "inativar"
-              : antes.status === "INATIVO" && dados.ativo
-                ? "ativar"
-                : "editar",
-          )
-        : null
     const salvo = await repo.gravar(tx, ctx, tipo, dados, id)
-    if (perfis) await revogarPerfisAlterados(tx, perfis)
+    if (edicao) await revogarPerfisAlterados(tx, edicao.perfis)
     if (tipo === "fluxo" && input.setores)
       await repo.substituirSetores(tx, salvo, input.setores)
     const depois = await detalhe(
@@ -319,20 +333,24 @@ export function substituirRecursosSetor(
   id: number,
   recursos: string[],
   token: string | undefined,
+  anteriores?: string[],
 ) {
   return transacao(async (tx) => {
     // Perfis de login nascem destes recursos: só administradores os alteram,
     // nunca quem apenas edita setores (que pode renomeá-los).
     exigirAdministrador(ctx)
-    await tx.$queryRaw`SELECT id FROM empresas WHERE id = ${ctx.idEmpresa} FOR UPDATE`
-    const setor = await repo.buscar(tx, ctx, "setor", id)
+    const { setor, perfis } = await bloquearEdicaoSetor(
+      tx,
+      ctx,
+      id,
+      token,
+      "recursos",
+    )
     if (perfisDosRecursos(recursos).size > 1)
       throw new ProducaoError(
         422,
         "Os recursos selecionados definem mais de um perfil de acesso. Use recursos de um único perfil.",
       )
-    // O login e a renovação usam os mesmos bloqueios por usuário.
-    const perfis = await prepararEdicaoSetor(tx, id, ctx, token, "recursos")
     const atuais = (await repo.recursosDosSetores(tx, [id])).get(id) ?? []
     const antes = await detalhe(tx, ctx, "setor", setor, atuais)
     // O PUT pode ser repetido se a resposta anterior se perdeu.
@@ -341,6 +359,15 @@ export function substituirRecursosSetor(
       atuais.every((r) => recursos.includes(r))
     )
       return { setor: antes }
+    if (
+      anteriores &&
+      (atuais.length !== anteriores.length ||
+        atuais.some((r) => !anteriores.includes(r)))
+    )
+      throw new ProducaoError(
+        409,
+        "As permissões mudaram. Reabra o setor para conferir a seleção atual.",
+      )
     await repo.substituirRecursos(tx, id, recursos)
     await revogarPerfisAlterados(tx, perfis)
     const depois = await detalhe(tx, ctx, "setor", setor)
