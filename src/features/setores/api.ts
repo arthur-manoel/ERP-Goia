@@ -150,6 +150,8 @@ export async function alterarStatusSetor(
 
 export class PermissoesDesatualizadas extends Error {}
 
+class ConfirmacaoIndisponivel extends Error {}
+
 export async function consultarSetor(
   requisitar: Requisitar,
   idEmpresa: number,
@@ -179,6 +181,9 @@ export async function substituirRecursos(
       throw new PermissoesDesatualizadas(
         "Reabra o setor e confira a seleção atual antes de salvar.",
       )
+    // Um intermediário pode falhar depois de o servidor gravar a alteração.
+    if (resposta.status === 408 || resposta.status >= 500)
+      throw new ConfirmacaoIndisponivel()
     if (!resposta.ok) return setorDaResposta(resposta, setor.id)
     const dados: unknown = await resposta.json()
     const resultado = z.object({ setor: setorSchemaApi }).safeParse(dados)
@@ -192,7 +197,11 @@ export async function substituirRecursos(
       "A resposta diverge do envio. Reabra o setor para conferir.",
     )
   } catch (causa) {
-    if (!(causa instanceof TypeError || causa instanceof SyntaxError))
+    if (!(
+      causa instanceof TypeError ||
+      causa instanceof SyntaxError ||
+      causa instanceof ConfirmacaoIndisponivel
+    ))
       throw causa
     // Uma falha de rede pode ocorrer depois da confirmação no banco.
     // Consulte a mesma empresa uma vez, sem repetir a escrita.

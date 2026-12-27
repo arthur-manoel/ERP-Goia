@@ -68,6 +68,23 @@ it("confere no servidor quando só o corpo da resposta 200 se perde", async () =
   })
 })
 
+it.each([408, 502, 503, 504])(
+  "consulta a gravação sem reenviar após HTTP %i",
+  async (status) => {
+    const atual = { ...setor, recursos: ["CLIENTES"] }
+    const requisitar = vi
+      .fn<Requisitar>()
+      .mockResolvedValueOnce(new Response(null, { status }))
+      .mockResolvedValueOnce(Response.json({ setor: atual }))
+    await expect(
+      substituirRecursos(requisitar, 3, setor, atual.recursos),
+    ).resolves.toEqual(atual)
+    expect(
+      requisitar.mock.calls.map(([, opcoes]) => opcoes?.method ?? "GET"),
+    ).toEqual(["PUT", "GET"])
+  },
+)
+
 it("exige nova leitura ao perder a confirmação ou encontrar edição concorrente", async () => {
   const requisitar = vi
     .fn<Requisitar>()

@@ -97,6 +97,7 @@ export function DialogoRecursos({
               className="flex min-w-0 items-center gap-2 text-sm wrap-anywhere"
             >
               <Checkbox
+                disabled={pendente || desatualizado}
                 className="border-muted-foreground focus-visible:ring-foreground"
                 checked={selecionados.has(recurso)}
                 onCheckedChange={(marcado) =>
