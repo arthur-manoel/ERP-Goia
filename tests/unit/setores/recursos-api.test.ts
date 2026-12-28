@@ -85,6 +85,47 @@ it.each([408, 502, 503, 504])(
   },
 )
 
+it("confere uma vez após expirar a gravação e limita também a espera pela leitura", async () => {
+  vi.useFakeTimers()
+  try {
+    const requisitar = vi.fn<Requisitar>(() => new Promise(() => {}))
+    const resultado = expect(
+      substituirRecursos(requisitar, 3, setor, []),
+    ).rejects.toBeInstanceOf(PermissoesDesatualizadas)
+    await vi.advanceTimersByTimeAsync(15_000)
+    expect(
+      requisitar.mock.calls.map(([, opcoes]) => opcoes?.method ?? "GET"),
+    ).toEqual(["PUT", "GET"])
+    expect(requisitar.mock.calls[0][1]?.signal?.aborted).toBe(true)
+    expect(requisitar.mock.calls[1][1]?.signal?.aborted).toBe(false)
+    await vi.advanceTimersByTimeAsync(15_000)
+    await resultado
+    expect(requisitar.mock.calls[1][1]?.signal?.aborted).toBe(true)
+    expect(requisitar).toHaveBeenCalledTimes(2)
+    expect(vi.getTimerCount()).toBe(0)
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+it("confere a gravação mesmo se a leitura do corpo ficar pendente", async () => {
+  vi.useFakeTimers()
+  try {
+    const atual = { ...setor, recursos: ["CLIENTES"] }
+    const requisitar = vi
+      .fn<Requisitar>()
+      .mockResolvedValueOnce(new Response(new ReadableStream()))
+      .mockResolvedValueOnce(Response.json({ setor: atual }))
+    const resultado = substituirRecursos(requisitar, 3, setor, atual.recursos)
+    await vi.advanceTimersByTimeAsync(15_000)
+    await expect(resultado).resolves.toEqual(atual)
+    expect(requisitar).toHaveBeenCalledTimes(2)
+    expect(vi.getTimerCount()).toBe(0)
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
 it("exige nova leitura ao perder a confirmação ou encontrar edição concorrente", async () => {
   const requisitar = vi
     .fn<Requisitar>()

@@ -152,16 +152,37 @@ export class PermissoesDesatualizadas extends Error {}
 
 class ConfirmacaoIndisponivel extends Error {}
 
+// Inclui a espera pela renovação da sessão e pela leitura do corpo da resposta.
+// Abortar só o fetch não interrompe uma renovação compartilhada entre abas.
+async function comPrazo<T>(operacao: (sinal: AbortSignal) => Promise<T>) {
+  const controle = new AbortController()
+  let temporizador: ReturnType<typeof setTimeout> | undefined
+  const limite = new Promise<never>((_, rejeitar) => {
+    temporizador = setTimeout(() => {
+      rejeitar(new ConfirmacaoIndisponivel())
+      controle.abort()
+    }, 15_000)
+  })
+  try {
+    return await Promise.race([operacao(controle.signal), limite])
+  } finally {
+    clearTimeout(temporizador)
+  }
+}
+
 export async function consultarSetor(
   requisitar: Requisitar,
   idEmpresa: number,
   id: number,
 ) {
-  return setorDaResposta(
-    await requisitar(`/api/setores/${id}`, {
-      headers: cabecalhosEmpresa(idEmpresa),
-    }),
-    id,
+  return comPrazo(async (signal) =>
+    setorDaResposta(
+      await requisitar(`/api/setores/${id}`, {
+        headers: cabecalhosEmpresa(idEmpresa),
+        signal,
+      }),
+      id,
+    ),
   )
 }
 
@@ -171,9 +192,10 @@ export async function substituirRecursos(
   setor: SetorApi,
   recursos: string[],
 ) {
-  try {
+  async function enviar(signal: AbortSignal) {
     const resposta = await requisitar(`/api/setores/${setor.id}/recursos`, {
       method: "PUT",
+      signal,
       headers: cabecalhosEmpresa(idEmpresa, true),
       body: JSON.stringify({ recursos, anteriores: setor.recursos }),
     })
@@ -196,6 +218,10 @@ export async function substituirRecursos(
     throw new PermissoesDesatualizadas(
       "A resposta diverge do envio. Reabra o setor para conferir.",
     )
+  }
+
+  try {
+    return await comPrazo(enviar)
   } catch (causa) {
     if (!(
       causa instanceof TypeError ||

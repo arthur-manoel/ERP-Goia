@@ -76,7 +76,7 @@ export function DialogoRecursos({
 
   return (
     <Dialog open onOpenChange={(aberto) => !aberto && !pendente && onClose()}>
-      <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-lg">
+      <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-lg [&_[data-slot=dialog-close]]:focus-visible:ring-foreground">
         <DialogHeader>
           <DialogTitle className="pr-8 wrap-anywhere">
             Permissões de {setor.nome}
