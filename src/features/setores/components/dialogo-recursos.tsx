@@ -1,12 +1,14 @@
 "use client"
 
 import { useEffect, useRef, useState } from "react"
+import { XIcon } from "lucide-react"
 import { toast } from "sonner"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
 import {
   Dialog,
+  DialogClose,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -14,6 +16,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog"
 import { useAutenticacao } from "@/features/autenticacao/provedor-autenticacao"
+import { recursoValido } from "@/lib/permissoes"
 import { PermissoesDesatualizadas, substituirRecursos } from "../api"
 import { RECURSOS_PERMISSAO, rotulosRecursos } from "../recursos"
 import type { SetorApi } from "../tipos"
@@ -76,7 +79,10 @@ export function DialogoRecursos({
 
   return (
     <Dialog open onOpenChange={(aberto) => !aberto && !pendente && onClose()}>
-      <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-lg [&_[data-slot=dialog-close]]:focus-visible:ring-foreground">
+      <DialogContent
+        showCloseButton={false}
+        className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-lg"
+      >
         <DialogHeader>
           <DialogTitle className="pr-8 wrap-anywhere">
             Permissões de {setor.nome}
@@ -85,6 +91,8 @@ export function DialogoRecursos({
             Ao salvar, todas as sessões de quem mudar ou perder o perfil de
             acesso serão encerradas imediatamente. Renomear o setor não altera
             permissões.
+            {setor.recursos.some((r) => !recursoValido(r)) &&
+              " Ao salvar, permissões antigas que não aparecem nesta lista serão removidas."}
           </DialogDescription>
         </DialogHeader>
         <fieldset
@@ -120,6 +128,9 @@ export function DialogoRecursos({
             </AlertDescription>
           </Alert>
         )}
+        <span role="status" className="sr-only">
+          {pendente ? "Aguardando confirmação das permissões." : ""}
+        </span>
         <DialogFooter>
           <Button
             className="focus-visible:ring-foreground"
@@ -127,7 +138,7 @@ export function DialogoRecursos({
             onClick={onClose}
             disabled={pendente}
           >
-            Cancelar
+            {desatualizado ? "Fechar" : "Cancelar"}
           </Button>
           <Button
             className="focus-visible:ring-foreground"
@@ -137,6 +148,19 @@ export function DialogoRecursos({
             {pendente ? "Salvando…" : "Salvar permissões"}
           </Button>
         </DialogFooter>
+        <DialogClose
+          disabled={pendente}
+          render={
+            <Button
+              variant="ghost"
+              className="absolute top-2 right-2 focus-visible:ring-foreground"
+              size="icon-sm"
+            />
+          }
+        >
+          <XIcon />
+          <span className="sr-only">Fechar janela</span>
+        </DialogClose>
       </DialogContent>
     </Dialog>
   )

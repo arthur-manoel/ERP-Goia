@@ -96,6 +96,14 @@ export const tiposSetor = {
 }
 
 export const recursosSetor = {
+  consultar: (request: Request, context: RouteContext) =>
+    executar(request, "ler", async (ctx) =>
+      service.consultarRecursosSetor(
+        ctx,
+        await idDaRota(context),
+        readBearer(request),
+      ),
+    ),
   substituir: (request: Request, context: RouteContext) =>
     executar(request, "editar", async (ctx) => {
       const dados = validar(schemas.recursosSetorSchema, await corpo(request))

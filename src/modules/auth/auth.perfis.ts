@@ -7,7 +7,7 @@ import { toSessionUser, userInclude } from "./auth.prisma-adapter"
 import { lockUsers, revokeUserSessions } from "./auth.repository"
 import { verifyAccessToken } from "./auth.service"
 
-type EdicaoSetor = "recursos" | "ativar" | "inativar" | "editar"
+type EdicaoSetor = "consulta" | "recursos" | "ativar" | "inativar" | "editar"
 
 export async function prepararEdicaoSetor(
   tx: Prisma.TransactionClient,
@@ -18,7 +18,7 @@ export async function prepararEdicaoSetor(
 ) {
   // Nome, descrição e tipo não interferem no perfil.
   const vinculos =
-    operacao === "editar"
+    operacao === "editar" || operacao === "consulta"
       ? []
       : await tx.usuario_empresa.findMany({
           where: {
@@ -92,7 +92,7 @@ async function autorizarEdicao(
   })
   if (!vinculo) throw new HttpError(403, "Acesso negado à empresa.")
   if (administrador(vinculo)) return true
-  if (operacao === "recursos")
+  if (operacao === "recursos" || operacao === "consulta")
     throw new HttpError(
       403,
       "Somente administradores da empresa podem alterar perfis.",

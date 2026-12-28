@@ -125,13 +125,13 @@ async function bloquearEdicaoSetor(
   ctx: Contexto,
   id: number,
   token: string | undefined,
-  acao: "recursos" | boolean | undefined,
+  acao: "consulta" | "recursos" | boolean | undefined,
 ) {
   await tx.$queryRaw`SELECT id FROM empresas WHERE id = ${ctx.idEmpresa} FOR UPDATE`
   const setor = await repo.buscarOpcional(tx, ctx, "setor", id)
   const operacao =
-    acao === "recursos"
-      ? "recursos"
+    acao === "recursos" || acao === "consulta"
+      ? acao
       : ehInativacao(setor?.status, acao)
         ? "inativar"
         : setor?.status === "INATIVO" && acao
@@ -328,6 +328,20 @@ export function consultarAssociacao(ctx: Contexto, id: number) {
   })
 }
 
+// A conferência e a reabertura do editor devem esperar pelo PUT que ainda
+// aguarda a empresa, mesmo quando o setor em si ainda não foi bloqueado.
+export function consultarRecursosSetor(
+  ctx: Contexto,
+  id: number,
+  token: string | undefined,
+) {
+  return transacao(async (tx) => {
+    exigirAdministrador(ctx)
+    const { setor } = await bloquearEdicaoSetor(tx, ctx, id, token, "consulta")
+    return { setor: await detalhe(tx, ctx, "setor", setor) }
+  }, "ReadCommitted")
+}
+
 export function substituirRecursosSetor(
   ctx: Contexto,
   id: number,
@@ -359,10 +373,11 @@ export function substituirRecursosSetor(
       atuais.every((r) => recursos.includes(r))
     )
       return { setor: antes }
+    const vistos = new Set(anteriores)
     if (
       anteriores &&
       (atuais.length !== anteriores.length ||
-        atuais.some((r) => !anteriores.includes(r)))
+        atuais.some((r) => !vistos.has(r)))
     )
       throw new ProducaoError(
         409,

@@ -298,8 +298,11 @@ export async function recursosDosSetores(tx: Transaction, ids: number[]) {
     where: { id_setor: { in: ids } },
     orderBy: [{ id_setor: "asc" }, { recurso: "asc" }],
   })
-  for (const row of rows)
-    mapa.set(row.id_setor, [...(mapa.get(row.id_setor) ?? []), row.recurso])
+  for (const row of rows) {
+    const recursos = mapa.get(row.id_setor) ?? []
+    recursos.push(row.recurso)
+    mapa.set(row.id_setor, recursos)
+  }
   return mapa
 }
 export async function substituirRecursos(

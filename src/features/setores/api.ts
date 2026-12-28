@@ -152,6 +152,9 @@ export class PermissoesDesatualizadas extends Error {}
 
 class ConfirmacaoIndisponivel extends Error {}
 
+const avisoPendente =
+  "O envio ainda pode ser concluído. Fechar não cancela a gravação. Reabra o setor para conferir."
+
 // Inclui a espera pela renovação da sessão e pela leitura do corpo da resposta.
 // Abortar só o fetch não interrompe uma renovação compartilhada entre abas.
 async function comPrazo<T>(operacao: (sinal: AbortSignal) => Promise<T>) {
@@ -170,14 +173,14 @@ async function comPrazo<T>(operacao: (sinal: AbortSignal) => Promise<T>) {
   }
 }
 
-export async function consultarSetor(
+export async function consultarPermissoesSetor(
   requisitar: Requisitar,
   idEmpresa: number,
   id: number,
 ) {
   return comPrazo(async (signal) =>
     setorDaResposta(
-      await requisitar(`/api/setores/${id}`, {
+      await requisitar(`/api/setores/${id}/recursos`, {
         headers: cabecalhosEmpresa(idEmpresa),
         signal,
       }),
@@ -233,21 +236,16 @@ export async function substituirRecursos(
     // Consulte a mesma empresa uma vez, sem repetir a escrita.
     let atual: SetorApi
     try {
-      atual = await consultarSetor(requisitar, idEmpresa, setor.id)
+      atual = await consultarPermissoesSetor(requisitar, idEmpresa, setor.id)
     } catch (falha) {
-      throw new PermissoesDesatualizadas(
-        "Confira a conexão e reabra o setor para verificar as permissões.",
-        { cause: falha },
-      )
+      throw new PermissoesDesatualizadas(avisoPendente, { cause: falha })
     }
     if (atuaisIguais(atual.recursos, recursos)) return atual
     if (!atuaisIguais(atual.recursos, setor.recursos))
       throw new PermissoesDesatualizadas(
         "As permissões mudaram. Reabra o setor antes de editar novamente.",
       )
-    throw new Error(
-      "O setor ainda tem as permissões anteriores. Confira a conexão e tente novamente.",
-    )
+    throw new PermissoesDesatualizadas(avisoPendente)
   }
 }
 

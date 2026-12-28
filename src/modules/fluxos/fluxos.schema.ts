@@ -1,4 +1,5 @@
 import { z } from "zod"
+import { cabeEmTextMysql } from "@/lib/limites-texto"
 import { RECURSOS_PERMISSAO } from "@/lib/permissoes"
 import { idSchema } from "../producao/producao.schema"
 export { idSchema }
@@ -46,7 +47,13 @@ export type Cadastro = z.infer<typeof setorSchema>
 export type Edicao = z.infer<typeof editarFluxoSchema> & { tipo?: string }
 export type Listagem = z.infer<typeof listarSchema>
 export const recursosSetorSchema = z.strictObject({
-  anteriores: z.array(z.string().min(1).max(100)).max(100).optional(),
+  // O conjunto anterior pode conter chaves legadas. Apenas "recursos" define o novo acesso.
+  anteriores: z
+    .array(z.string().refine((valor) => Array.from(valor).length <= 100))
+    .refine((valores) => cabeEmTextMysql(JSON.stringify(valores)), {
+      message: "A seleção anterior excede o limite da auditoria.",
+    })
+    .optional(),
   recursos: z
     .array(z.enum(RECURSOS_PERMISSAO))
     .max(RECURSOS_PERMISSAO.length)

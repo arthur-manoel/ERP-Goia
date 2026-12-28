@@ -23,7 +23,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { useAutenticacao } from "@/features/autenticacao/provedor-autenticacao"
 import { SeletorEmpresa } from "@/features/autenticacao/seletor-empresa"
 import { useListagem } from "@/hooks/use-listagem"
-import { alterarStatusSetor, consultarSetor } from "../api"
+import { alterarStatusSetor, consultarPermissoesSetor } from "../api"
 import { criarFonteSetores } from "../fonte"
 import type { SetorApi } from "../tipos"
 import { useTiposSetor } from "../use-tipos-setor"
@@ -120,7 +120,7 @@ function SetoresEmpresa({ idEmpresa }: { idEmpresa: number }) {
   async function abrirPermissoes(id: number) {
     setOcupado(true)
     try {
-      const atual = await consultarSetor(requisitar, idEmpresa, id)
+      const atual = await consultarPermissoesSetor(requisitar, idEmpresa, id)
       if (viva.current) setRecursosDe(atual)
     } catch {
       if (viva.current)
@@ -158,7 +158,11 @@ function SetoresEmpresa({ idEmpresa }: { idEmpresa: number }) {
         acoes={
           <div className="flex flex-wrap gap-2">
             {administrador && (
-              <Button variant="outline" onClick={() => setTiposAberto(true)}>
+              <Button
+                variant="outline"
+                disabled={ocupado}
+                onClick={() => setTiposAberto(true)}
+              >
                 <Tags /> Tipos de setor
               </Button>
             )}

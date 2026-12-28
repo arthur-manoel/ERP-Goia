@@ -31,7 +31,7 @@ it("confere o resultado na mesma empresa após perda de resposta sem repetir o P
     ]),
   ).toEqual([
     ["/api/setores/4/recursos", "PUT", "3"],
-    ["/api/setores/4", "GET", "3"],
+    ["/api/setores/4/recursos", "GET", "3"],
   ])
 })
 
@@ -103,6 +103,28 @@ it("confere uma vez após expirar a gravação e limita também a espera pela le
     expect(requisitar.mock.calls[1][1]?.signal?.aborted).toBe(true)
     expect(requisitar).toHaveBeenCalledTimes(2)
     expect(vi.getTimerCount()).toBe(0)
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+it("não libera reenvio se a consulta ainda mostrar o estado anterior ao PUT", async () => {
+  vi.useFakeTimers()
+  try {
+    const envio = Promise.withResolvers<Response>()
+    const requisitar = vi
+      .fn<Requisitar>()
+      .mockReturnValueOnce(envio.promise)
+      .mockResolvedValueOnce(Response.json({ setor }))
+    const resultado = substituirRecursos(requisitar, 3, setor, [])
+    const erro = expect(resultado).rejects.toBeInstanceOf(
+      PermissoesDesatualizadas,
+    )
+    await vi.advanceTimersByTimeAsync(15_000)
+    await erro
+    await expect(resultado).rejects.toThrow(/Fechar não cancela/)
+    envio.resolve(Response.json({ setor: { ...setor, recursos: [] } }))
+    expect(requisitar).toHaveBeenCalledTimes(2)
   } finally {
     vi.useRealTimers()
   }

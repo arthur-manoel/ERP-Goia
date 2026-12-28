@@ -17,7 +17,7 @@ test("Recursos do setor e sessões de funcionários por empresa", async (t) => {
   process.env.ACCESS_TOKEN_SECRET = randomUUID() + randomUUID()
   const hooks = typescript()
   const { prisma } = await import("../src/lib/prisma.ts")
-  const { salvar, substituirRecursosSetor } =
+  const { consultarRecursosSetor, salvar, substituirRecursosSetor } =
     await import("../src/modules/fluxos/fluxos.service.ts")
   let cenario, server
   try {
@@ -84,6 +84,10 @@ test("Recursos do setor e sessões de funcionários por empresa", async (t) => {
         },
         body: JSON.stringify({ recursos, anteriores }),
       })
+    const consultar = (id = setor.id, sessao = admin) =>
+      fetch(http.base + "/api/setores/" + id + "/recursos", {
+        headers: { ...sessao.headers, "X-Empresa-Id": String(empresa) },
+      })
     const eventos = () =>
       prisma.auditoria.findMany({
         where: {
@@ -106,6 +110,78 @@ test("Recursos do setor e sessões de funcionários por empresa", async (t) => {
         )
         assert.equal(await acesso(pessoa), 200)
         assert.equal((await eventos()).length, 0)
+      },
+    )
+    await t.test(
+      "a conferência aguarda a empresa antes de liberar o editor",
+      async () => {
+        assert.equal((await consultar(externo.id)).status, 404)
+        assert.equal((await consultar(setor.id, pessoa)).status, 403)
+        const leitura = await consultar()
+        assert.equal(leitura.status, 200)
+        assert.equal(leitura.headers.get("cache-control"), "no-store")
+        assert.deepEqual((await leitura.json()).setor.recursos, ["CLIENTES"])
+        let conferencia
+        await prisma.$transaction(async (tx) => {
+          await tx.$queryRaw`SELECT id FROM empresas WHERE id = ${empresa} FOR UPDATE`
+          conferencia = consultar()
+          const resultado = await Promise.race([
+            conferencia,
+            new Promise((resolve) =>
+              setTimeout(() => resolve("pendente"), 500),
+            ),
+          ])
+          assert.equal(resultado, "pendente")
+        })
+        assert.equal((await conferencia).status, 200)
+        assert.equal((await eventos()).length, 0)
+      },
+    )
+    await t.test(
+      "a comparação aceita chaves antigas sem concedê-las novamente",
+      async () => {
+        const legados = [
+          "",
+          ...Array.from({ length: 101 }, (_, i) => "ANTIGO_" + i),
+        ]
+        const antigo = await prisma.setores.create({
+          data: {
+            id_empresa: empresa,
+            nome: "Legado",
+            permissoes_setor: {
+              create: legados.map((recurso) => ({ recurso })),
+            },
+          },
+        })
+        const anterior = (await (await consultar(antigo.id)).json()).setor
+          .recursos
+        assert.equal(anterior.length, legados.length)
+        assert.equal(
+          (await put(["ANTIGO_0"], antigo.id, empresa, anterior)).status,
+          400,
+        )
+        assert.equal(
+          (await put([], antigo.id, empresa, anterior.slice(1))).status,
+          409,
+        )
+        assert.equal(
+          (await put(["ESTOQUE"], antigo.id, empresa, anterior)).status,
+          200,
+        )
+        const auditoria = await prisma.auditoria.findFirstOrThrow({
+          where: {
+            id_empresa: empresa,
+            tabela: "permissoes_setor",
+            id_registro: antigo.id,
+          },
+        })
+        assert.deepEqual(
+          JSON.parse(auditoria.dados_anteriores).recursos,
+          anterior,
+        )
+        assert.deepEqual(JSON.parse(auditoria.dados_novos).recursos, [
+          "ESTOQUE",
+        ])
       },
     )
     const outroVinculo = await prisma.usuario_empresa.create({
@@ -219,6 +295,10 @@ test("Recursos do setor e sessões de funcionários por empresa", async (t) => {
         assert.equal(await acesso(sessao), 200)
         const token = sessao.headers.Authorization.slice(7)
         await assert.rejects(
+          consultarRecursosSetor(contexto, setor.id, token),
+          { status: 403 },
+        )
+        await assert.rejects(
           substituirRecursosSetor(contexto, setor.id, [], token),
           { status: 403 },
         )
@@ -235,6 +315,7 @@ test("Recursos do setor e sessões de funcionários por empresa", async (t) => {
           headers: { ...admin.headers, Cookie: admin.cookie },
         })
         assert.equal(logout.status, 200)
+        assert.equal((await consultar()).status, 401)
         await assert.rejects(
           substituirRecursosSetor(
             { ...contexto, idUsuario: gestor.id },
