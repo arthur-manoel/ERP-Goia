@@ -3,6 +3,7 @@ import type { z } from "zod"
 import { autorizarDetalhado } from "../producao/producao.authorization"
 import { ProducaoError } from "../producao/producao.repository"
 import { HttpError } from "@/lib/api/errors"
+import { readBearer } from "@/lib/authorize"
 import * as schemas from "./fluxos.schema"
 import * as service from "./fluxos.service"
 import type { Entidade } from "./fluxos.repository"
@@ -132,6 +133,9 @@ export function handler(tipo: Entidade, operacao: Operacao) {
           tipo,
           input,
           operacao === "editar" ? id : undefined,
+          tipo === "setor" && operacao === "editar"
+            ? readBearer(request)
+            : undefined,
         )
       }
       return Response.json(result, {

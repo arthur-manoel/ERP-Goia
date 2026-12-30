@@ -23,7 +23,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { useAutenticacao } from "@/features/autenticacao/provedor-autenticacao"
 import { SeletorEmpresa } from "@/features/autenticacao/seletor-empresa"
 import { useListagem } from "@/hooks/use-listagem"
-import { alterarStatusSetor } from "../api"
+import { alterarStatusSetor, consultarPermissoesSetor } from "../api"
 import { criarFonteSetores } from "../fonte"
 import type { SetorApi } from "../tipos"
 import { useTiposSetor } from "../use-tipos-setor"
@@ -117,6 +117,21 @@ function SetoresEmpresa({ idEmpresa }: { idEmpresa: number }) {
   const bloqueado =
     listagem.estado === "carregando" || listagem.atualizando || ocupado
 
+  async function abrirPermissoes(id: number) {
+    setOcupado(true)
+    try {
+      const atual = await consultarPermissoesSetor(requisitar, idEmpresa, id)
+      if (viva.current) setRecursosDe(atual)
+    } catch {
+      if (viva.current)
+        toast.error(
+          "Não foi possível consultar as permissões atuais. Confira o acesso e tente novamente.",
+        )
+    } finally {
+      if (viva.current) setOcupado(false)
+    }
+  }
+
   async function mudarStatus(setor: SetorApi, ativo: boolean) {
     setOcupado(true)
     try {
@@ -143,7 +158,11 @@ function SetoresEmpresa({ idEmpresa }: { idEmpresa: number }) {
         acoes={
           <div className="flex flex-wrap gap-2">
             {administrador && (
-              <Button variant="outline" onClick={() => setTiposAberto(true)}>
+              <Button
+                variant="outline"
+                disabled={ocupado}
+                onClick={() => setTiposAberto(true)}
+              >
                 <Tags /> Tipos de setor
               </Button>
             )}
@@ -158,6 +177,7 @@ function SetoresEmpresa({ idEmpresa }: { idEmpresa: number }) {
       />
       <SeletorEmpresa />
 
+      {ocupado && <p role="status">Aguarde a resposta do servidor…</p>}
       <BarraFiltros
         listagem={listagem}
         rotuloBusca="Pesquisar setores"
@@ -230,7 +250,7 @@ function SetoresEmpresa({ idEmpresa }: { idEmpresa: number }) {
             icone: <ShieldCheck />,
             oculta: () => !administrador,
             desabilitada: () => bloqueado,
-            aoSelecionar: (item) => setRecursosDe(item),
+            aoSelecionar: (item) => void abrirPermissoes(item.id),
           },
           {
             rotulo: "Excluir (inativar)",

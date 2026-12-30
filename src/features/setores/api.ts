@@ -148,19 +148,111 @@ export async function alterarStatusSetor(
   )
 }
 
+export class PermissoesDesatualizadas extends Error {}
+
+class ConfirmacaoIndisponivel extends Error {}
+
+const avisoPendente =
+  "O envio ainda pode ser concluído. Fechar não cancela a gravação. Reabra o setor para conferir."
+
+// Inclui a espera pela renovação da sessão e pela leitura do corpo da resposta.
+// Abortar só o fetch não interrompe uma renovação compartilhada entre abas.
+async function comPrazo<T>(operacao: (sinal: AbortSignal) => Promise<T>) {
+  const controle = new AbortController()
+  let temporizador: ReturnType<typeof setTimeout> | undefined
+  const limite = new Promise<never>((_, rejeitar) => {
+    temporizador = setTimeout(() => {
+      rejeitar(new ConfirmacaoIndisponivel())
+      controle.abort()
+    }, 15_000)
+  })
+  try {
+    return await Promise.race([operacao(controle.signal), limite])
+  } finally {
+    clearTimeout(temporizador)
+  }
+}
+
+export async function consultarPermissoesSetor(
+  requisitar: Requisitar,
+  idEmpresa: number,
+  id: number,
+) {
+  return comPrazo(async (signal) =>
+    setorDaResposta(
+      await requisitar(`/api/setores/${id}/recursos`, {
+        headers: cabecalhosEmpresa(idEmpresa),
+        signal,
+      }),
+      id,
+    ),
+  )
+}
+
 export async function substituirRecursos(
   requisitar: Requisitar,
   idEmpresa: number,
   setor: SetorApi,
   recursos: string[],
 ) {
-  return setorDaResposta(
-    await requisitar(`/api/setores/${setor.id}/recursos`, {
+  async function enviar(signal: AbortSignal) {
+    const resposta = await requisitar(`/api/setores/${setor.id}/recursos`, {
       method: "PUT",
+      signal,
       headers: cabecalhosEmpresa(idEmpresa, true),
-      body: JSON.stringify({ recursos }),
-    }),
-    setor.id,
+      body: JSON.stringify({ recursos, anteriores: setor.recursos }),
+    })
+    if (resposta.status === 409)
+      throw new PermissoesDesatualizadas(
+        "Reabra o setor e confira a seleção atual antes de salvar.",
+      )
+    // Um intermediário pode falhar depois de o servidor gravar a alteração.
+    if (resposta.status === 408 || resposta.status >= 500)
+      throw new ConfirmacaoIndisponivel()
+    if (!resposta.ok) return setorDaResposta(resposta, setor.id)
+    const dados: unknown = await resposta.json()
+    const resultado = z.object({ setor: setorSchemaApi }).safeParse(dados)
+    if (
+      resultado.success &&
+      resultado.data.setor.id === setor.id &&
+      atuaisIguais(resultado.data.setor.recursos, recursos)
+    )
+      return resultado.data.setor
+    throw new PermissoesDesatualizadas(
+      "A resposta diverge do envio. Reabra o setor para conferir.",
+    )
+  }
+
+  try {
+    return await comPrazo(enviar)
+  } catch (causa) {
+    if (!(
+      causa instanceof TypeError ||
+      causa instanceof SyntaxError ||
+      causa instanceof ConfirmacaoIndisponivel
+    ))
+      throw causa
+    // Uma falha de rede pode ocorrer depois da confirmação no banco.
+    // Consulte a mesma empresa uma vez, sem repetir a escrita.
+    let atual: SetorApi
+    try {
+      atual = await consultarPermissoesSetor(requisitar, idEmpresa, setor.id)
+    } catch (falha) {
+      throw new PermissoesDesatualizadas(avisoPendente, { cause: falha })
+    }
+    if (atuaisIguais(atual.recursos, recursos)) return atual
+    if (!atuaisIguais(atual.recursos, setor.recursos))
+      throw new PermissoesDesatualizadas(
+        "As permissões mudaram. Reabra o setor antes de editar novamente.",
+      )
+    throw new PermissoesDesatualizadas(avisoPendente)
+  }
+}
+
+function atuaisIguais(atuais: string[], esperados: string[]) {
+  return (
+    atuais.length === esperados.length &&
+    atuais.every((r) => esperados.includes(r))
   )
 }
 

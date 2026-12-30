@@ -26,9 +26,10 @@ function setup() {
   }
   let memberships = [admin]
   const auth = { user: { id: 5, role: "ADMINISTRACAO" } }
-  const cargo = { id: 2, nome: "Produção", status: "ATIVO" }
+  const cargo = { id: 2, id_empresa: 10, nome: "Produção", status: "ATIVO" }
   const setor = {
     id: 3,
+    id_empresa: 10,
     nome: "Corte",
     tipo: "Produção",
     status: "ATIVO",

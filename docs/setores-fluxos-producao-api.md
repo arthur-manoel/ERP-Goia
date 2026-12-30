@@ -1,8 +1,24 @@
 # API de setores, fluxos e etapas de produção
 
+## Sessões ao alterar recursos de um setor
+
+`PUT /api/setores/[id]/recursos` exige administração na empresa ativa. O nome do setor não define perfil. Quando os recursos mudam o perfil efetivo de um funcionário, inclusive se ele perde o perfil, as sessões anteriores dessa conta são revogadas. O perfil de login é único para a conta. A troca de recursos que preserva o perfil mantém as sessões válidas.
+
+O login só considera o cargo e o setor quando pertencem à empresa do respectivo vínculo. Se um cadastro antigo apontar para o setor ou cargo de outra empresa, a referência divergente não concede perfil. Confira o vínculo com o administrador da empresa e corrija o cadastro de origem. A validação não altera dados históricos.
+
+A substituição usa `ReadCommitted` e bloqueia empresa, setor e usuários antes da comparação. A sessão e as permissões de quem opera são conferidas na transação, inclusive no PATCH do setor. Recursos, revogações e auditoria são confirmados juntos. Repetir o PUT com o conjunto de recursos já salvo devolve o setor atual sem registrar uma nova alteração. Não há alteração de estrutura do banco.
+
+O diálogo abre e confere o estado salvo por `GET /api/setores/[id]/recursos`. A consulta administrativa espera pelos mesmos bloqueios de empresa e setor do PUT e revalida a autorização. O GET geral do setor permanece disponível para consulta comum.
+
+Ao salvar, o diálogo envia `anteriores` com as chaves recebidas. O servidor compara o conjunto sob bloqueio e recusa alterações concorrentes com 409. O campo é opcional para manter o contrato de integrações anteriores. A proteção contra dados desatualizados depende do envio desse campo. Chaves legadas são aceitas para comparação dentro do limite de auditoria. A tela avisa sobre a remoção de chaves fora do catálogo antes da substituição e o histórico preserva a seleção original.
+
+A interface aguarda até 15 segundos por requisição. Se a confirmação da gravação se perder ou o prazo expirar, consulta o estado gravado uma vez, sem repetir a escrita. Se a consulta falhar ou divergir, a seleção fica bloqueada. Fechar não cancela o envio. Reabra para consultar as permissões atuais antes de qualquer nova edição.
+
+Após o build, use um banco local exclusivo de testes com sufixo `_test` e configure `AUTH_TEST_DATABASE_URL` para `node --test tests/auth.integration.test.mjs` e `node --test tests/recursos-setor.integration.test.mjs`.
+
 ## Arquitetura e decisões
 
-Rotas Next.js em `src/app/api` delegam a routers em `src/modules`; Zod valida entradas estritas; serviços aplicam regras; repositórios acessam Prisma/MySQL. O guia local de Route Handlers foi consultado; parâmetros dinâmicos são `Promise`. Nomes públicos novos usam camelCase; os objetos legados de OP conservam snake_case e os campos existentes de resposta. Transações usam isolamento `Serializable`, com conflitos retornando 409 sem repetição automática.
+Rotas Next.js em `src/app/api` delegam a routers em `src/modules`. Zod valida entradas estritas. Serviços aplicam regras e repositórios acessam Prisma/MySQL. Os parâmetros dinâmicos são `Promise`. Nomes públicos novos usam camelCase. Os objetos legados de OP conservam snake_case e os campos existentes de resposta. O isolamento padrão é `Serializable`. A edição de setor e de seus recursos usa `ReadCommitted` com bloqueios explícitos. Conflitos retornam 409 sem repetição automática.
 
 O produto pertence ao catálogo `produtos` e fica disponível por `produto_empresa`. A OP existente exige produto ativo habilitado para produção, ficha técnica ativa/vigente e componentes vinculados; calcula insumos sem aplicar perdas nem movimentar estoque. Essas regras permanecem. Setores já existiam, assim como a sequência e movimentações de setores por OP; foram acrescentados fluxo reutilizável e estado por etapa.
 

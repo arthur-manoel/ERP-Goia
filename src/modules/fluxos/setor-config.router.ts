@@ -3,6 +3,7 @@ import type { z } from "zod"
 import { autorizarDetalhado } from "../producao/producao.authorization"
 import { ProducaoError } from "../producao/producao.repository"
 import { HttpError } from "@/lib/api/errors"
+import { readBearer } from "@/lib/authorize"
 import * as schemas from "./fluxos.schema"
 import * as service from "./fluxos.service"
 
@@ -95,12 +96,23 @@ export const tiposSetor = {
 }
 
 export const recursosSetor = {
-  substituir: (request: Request, context: RouteContext) =>
-    executar(request, "editar", async (ctx) =>
-      service.substituirRecursosSetor(
+  consultar: (request: Request, context: RouteContext) =>
+    executar(request, "ler", async (ctx) =>
+      service.consultarRecursosSetor(
         ctx,
         await idDaRota(context),
-        validar(schemas.recursosSetorSchema, await corpo(request)).recursos,
+        readBearer(request),
       ),
     ),
+  substituir: (request: Request, context: RouteContext) =>
+    executar(request, "editar", async (ctx) => {
+      const dados = validar(schemas.recursosSetorSchema, await corpo(request))
+      return service.substituirRecursosSetor(
+        ctx,
+        await idDaRota(context),
+        dados.recursos,
+        readBearer(request),
+        dados.anteriores,
+      )
+    }),
 }

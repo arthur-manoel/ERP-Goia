@@ -24,6 +24,7 @@ export async function cadastrarFuncionario(
       nivel_acesso: "USUARIO",
       usuario_empresa: [
         {
+          id_empresa: ctx.idEmpresa,
           status: "ATIVO",
           nivel_acesso: "USUARIO",
           empresas: { status: "ATIVA" },

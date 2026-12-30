@@ -4,11 +4,13 @@ import type { RecursoPermissao } from "@/lib/permissoes"
 interface RoleSource {
   nivel_acesso: string
   usuario_empresa: Array<{
+    id_empresa: number
     status: string
     nivel_acesso: string
     empresas: { status: string }
-    cargos: { nome: string; status: string }
+    cargos: { id_empresa: number; nome: string; status: string }
     setores: {
+      id_empresa: number
       status: string
       permissoes_setor: Array<{ recurso: string }>
     } | null
@@ -74,11 +76,18 @@ export function resolveUserRole(user: RoleSource): Role | null {
     // O vínculo de empresa é uma fonte estável de administração e tem
     // precedência sobre perfis funcionais do mesmo vínculo.
     if (membership.nivel_acesso === "EMPRESA") return "ADMINISTRACAO"
-    if (membership.cargos.status === "ATIVO") {
+    // As FKs legadas não exigem que cargo e setor pertençam à empresa do vínculo.
+    if (
+      membership.cargos.id_empresa === membership.id_empresa &&
+      membership.cargos.status === "ATIVO"
+    ) {
       const perfil = perfilDoCargo(membership.cargos.nome)
       if (perfil) roles.add(perfil)
     }
-    if (membership.setores?.status === "ATIVO")
+    if (
+      membership.setores?.status === "ATIVO" &&
+      membership.setores.id_empresa === membership.id_empresa
+    )
       for (const perfil of perfisDosRecursos(
         membership.setores.permissoes_setor.map((item) => item.recurso),
       ))

@@ -36,7 +36,7 @@ Exige Bearer; cookies não autenticam esta rota. O solicitante precisa de víncu
 
 O funcionário é criado ATIVO, com nível **USUARIO** tanto no usuário quanto no vínculo. Nenhuma permissão de operação é concedida automaticamente; APIs que verificam permissões continuarão negando ações não autorizadas. Não há cadastro público nem criação de administrador por esta rota.
 
-O resolvedor de login existente usa nome do cargo e nome/tipo do setor. A combinação precisa indicar exatamente um perfil reconhecido: ADMINISTRACAO, PRODUCAO, VENDAS ou FINANCEIRO. Também são aceitos os aliases existentes Administrativo e Comercial. Cargo Produção com setor Corte de tipo Produção é válido. Cargo Auxiliar sem setor reconhecido, ou cargo Vendas com setor Produção, retorna 422 para evitar criar usuário sem login válido.
+O login considera o nome do cargo ativo e os recursos do setor ativo da empresa do vínculo. O nome e o tipo do setor não concedem acesso. Para cadastrar o funcionário, a combinação precisa indicar um único perfil funcional entre PRODUCAO, VENDAS e FINANCEIRO. O cargo Comercial também indica VENDAS. Um cargo Auxiliar com o recurso ESTOQUE no setor permite entrar como PRODUCAO. Sem perfil ou com perfis conflitantes, o cadastro retorna 422. ADMINISTRACAO depende do nível global ADMIN ou do nível EMPRESA em vínculo ativo de empresa ativa.
 
 ## Resposta 201
 
